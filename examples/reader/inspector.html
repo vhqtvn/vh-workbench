@@ -1,0 +1,37 @@
+<!doctype html>
+<meta charset="utf-8"><title>reconnect inspector</title>
+<style>
+body{font:14px system-ui,sans-serif;margin:12px;color:#222;background:#fff}
+select,input{font:inherit}table{border-collapse:collapse;margin-top:10px}td,th{border:1px solid #ccc;padding:4px 8px;text-align:left}
+.pass{color:#1d6b2f;font-weight:600}.fail{color:#a12020;font-weight:600}.bar{display:inline-block;height:10px;background:#0b5cad;vertical-align:middle}
+.strip{font:12px ui-monospace,monospace;white-space:nowrap}.vis{background:#ffe9a8}
+</style>
+<h3>What happens to the reader on reconnect</h3>
+<p>Reader's top message before the disconnect:
+<input id="pos" type="range" min="0" max="90" step="10" value="40"> <b id="posv"></b></p>
+<table id="t"></table>
+<p id="note" style="color:#666"></p>
+<script>
+const DATA = /*DATA*/[];
+const pos = document.getElementById('pos');
+function strip(first, last, total) {
+  let s = '';
+  for (let i = 1; i <= total; i += 5) s += (i + 4 >= first && i <= last) ? '<span class="vis">█</span>' : '·';
+  return '<span class="strip">' + s + '</span> #' + first + '..#' + last;
+}
+function render() {
+  const at = +pos.value;
+  document.getElementById('posv').textContent = at === 0 ? 'at the end (following)' : '#' + at + ' (reading in the middle)';
+  const rows = DATA.filter(d => d.readingAt === at);
+  let h = '<tr><th>strategy</th><th>reconnect</th><th>before</th><th>after</th><th>latency ≤ 200ms</th><th>position</th></tr>';
+  for (const d of rows) {
+    const total = d.history + d.arrived;
+    h += '<tr><td>' + d.strategy + '</td><td><span class="bar" style="width:' + Math.min(d.latencyMs / 6, 160) + 'px"></span> ' + d.latencyMs + ' ms</td>' +
+      '<td>' + strip(d.beforeFirst, d.beforeLast, total) + '</td><td>' + strip(d.afterFirst, d.afterLast, total) + '</td>' +
+      '<td class="' + (d.latencyOk ? 'pass">PASS' : 'fail">FAIL') + '</td><td class="' + (d.positionOk ? 'pass">PASS' : 'fail">FAIL') + '</td></tr>';
+  }
+  document.getElementById('t').innerHTML = h;
+  document.getElementById('note').textContent = DATA.length + ' precomputed trials; ' + (rows[0] ? rows[0].arrived : '?') + ' messages arrive while disconnected.';
+}
+pos.addEventListener('input', render); render();
+</script>
