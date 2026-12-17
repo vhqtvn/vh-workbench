@@ -119,7 +119,12 @@ func Build(s *workspace.Session, workID string, private bool) (*Overview, error)
 	if err != nil {
 		return nil, err
 	}
-	o := &Overview{ProjectID: s.Project.ID, ProjectName: s.Project.Name, Work: w, Source: s.Snapshot()}
+	// Empty lists are [] in JSON, never null: consumers index them directly.
+	o := &Overview{ProjectID: s.Project.ID, ProjectName: s.Project.Name, Work: w, Source: s.Snapshot(),
+		Corrections: []store.Entry{}, Decisions: []store.Entry{}, Outcomes: []store.Entry{}, Candidates: []store.Entry{},
+		Observed: []store.Entry{}, Hypotheses: []store.Entry{}, Proposals: []store.Entry{},
+		Assignments: []AssignmentView{}, Results: []ResultView{}, Executions: []ExecView{}, Resources: []ResourceView{},
+		Attention: []string{}, New: []string{}}
 	if o.History, err = st.Intents(workID); err != nil {
 		return nil, err
 	}

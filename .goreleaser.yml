@@ -1,0 +1,39 @@
+# Release packaging for vhwb. Validate with `make release-check`; build
+# archives locally without publishing with `make snapshot`.
+version: 2
+project_name: vhwb
+before:
+  hooks:
+    - go mod tidy
+builds:
+  - id: vhwb
+    main: ./cmd/vhwb
+    binary: vhwb
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w
+      - -X github.com/vhqtvn/vh-workbench/internal/buildinfo.Version={{.Version}}
+      - -X github.com/vhqtvn/vh-workbench/internal/buildinfo.Commit={{.ShortCommit}}
+      - -X github.com/vhqtvn/vh-workbench/internal/buildinfo.Date={{.CommitDate}}
+archives:
+  - id: default
+    formats: [tar.gz]
+    name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+    files: [LICENSE, README.md]
+checksum:
+  name_template: checksums.txt
+snapshot:
+  version_template: "{{ incpatch .Version }}-snapshot+{{ .ShortCommit }}"
+changelog:
+  use: github
+  sort: asc
+  filters:
+    exclude: ["^docs:", "^test:", "^chore:"]
+release:
+  draft: true
+  prerelease: auto
