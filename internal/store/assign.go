@@ -1,0 +1,297 @@
+package store
+
+import (
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/vhqtvn/vh-workbench/internal/gitx"
+)
+
+// Assignment is a bounded request to one participant. It pins the objective
+// revision and the source it was prepared against; neither ever changes.
+type Assignment struct {
+	ID          string        `json:"id"`
+	WorkID      string        `json:"work_id"`
+	IntentRev   int           `json:"intent_rev"`
+	Participant string        `json:"participant"`
+	Purpose     string        `json:"purpose"`
+	Brief       string        `json:"brief,omitempty"`
+	Source      gitx.Snapshot `json:"source"`
+	PatchSHA    string        `json:"patch_sha,omitempty"`
+	PackageSHA  string        `json:"package_sha,omitempty"`
+	Status      string        `json:"status"`
+	CloseNote   string        `json:"close_note,omitempty"`
+	CreatedBy   string        `json:"created_by"`
+	CreatedAt   string        `json:"created_at"`
+}
+
+func js(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+// CreateAssignment records the assignment against the objective revision
+// current inside the same transaction, so it cannot be mislabelled by a race.
+func (s *Store) CreateAssignment(a Assignment) (Assignment, error) {
+	if strings.TrimSpace(a.Participant) == "" {
+		return a, fmt.Errorf("an assignment needs a participant (--to)")
+	}
+	err := s.tx(func(tx *sql.Tx) error {
+		cur, err := currentIntent(tx, a.WorkID)
+		if err != nil {
+			return err
+		}
+		if a.ID, err = nextID(tx, "A"); err != nil {
+			return err
+		}
+		a.IntentRev, a.Status, a.CreatedAt = cur.Rev, "open", s.now()
+		_, err = tx.Exec(`INSERT INTO assignment(id,work_id,intent_rev,participant,purpose,brief,source,patch_sha,package_sha,status,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+			a.ID, a.WorkID, a.IntentRev, a.Participant, a.Purpose, a.Brief, js(a.Source), a.PatchSHA, a.PackageSHA, a.Status, a.CreatedBy, a.CreatedAt)
+		return err
+	})
+	return a, err
+}
+
+// SetAssignmentPackage records the hash of the context package actually handed over.
+func (s *Store) SetAssignmentPackage(id, sha string) error {
+	_, err := s.db.Exec(`UPDATE assignment SET package_sha=? WHERE id=?`, sha, id)
+	return err
+}
+
+// WithdrawAssignment marks an assignment as no longer expected to report.
+// Results that still arrive are accepted and keep their attribution.
+func (s *Store) WithdrawAssignment(id, note string) error {
+	res, err := s.db.Exec(`UPDATE assignment SET status='withdrawn', close_note=? WHERE id=?`, note, id)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return notFound("assignment", id, sql.ErrNoRows)
+	}
+	return nil
+}
+
+const assignCols = `id,work_id,intent_rev,participant,purpose,brief,source,patch_sha,package_sha,status,close_note,created_by,created_at`
+
+func scanAssign(r interface{ Scan(...any) error }) (Assignment, error) {
+	var a Assignment
+	var src string
+	if err := r.Scan(&a.ID, &a.WorkID, &a.IntentRev, &a.Participant, &a.Purpose, &a.Brief, &src, &a.PatchSHA, &a.PackageSHA, &a.Status, &a.CloseNote, &a.CreatedBy, &a.CreatedAt); err != nil {
+		return a, err
+	}
+	if err := json.Unmarshal([]byte(src), &a.Source); err != nil {
+		return a, fmt.Errorf("%w: assignment %s has an unreadable source snapshot: %v", ErrUnusable, a.ID, err)
+	}
+	return a, nil
+}
+
+func (s *Store) Assignment(id string) (Assignment, error) {
+	a, err := scanAssign(s.db.QueryRow(`SELECT `+assignCols+` FROM assignment WHERE id=?`, id))
+	return a, notFound("assignment", id, err)
+}
+
+func (s *Store) Assignments(workID string) ([]Assignment, error) {
+	q, args := `SELECT `+assignCols+` FROM assignment`, []any{}
+	if workID != "" {
+		q += ` WHERE work_id=?`
+		args = append(args, workID)
+	}
+	rows, err := s.db.Query(q+` ORDER BY CAST(substr(id,2) AS INTEGER)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Assignment
+	for rows.Next() {
+		a, err := scanAssign(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// Result is a participant's report against one assignment: an attributed
+// claim, recorded with the objective it answered and the one in force when
+// it arrived.
+type Result struct {
+	ID                string        `json:"id"`
+	AssignmentID      string        `json:"assignment_id"`
+	WorkID            string        `json:"work_id"`
+	Author            string        `json:"author"`
+	Status            string        `json:"status"`
+	Body              string        `json:"body"`
+	DeliveryKey       string        `json:"delivery_key"`
+	ContentSHA        string        `json:"content_sha"`
+	Source            gitx.Snapshot `json:"source"`
+	SourceRelation    string        `json:"source_relation"`
+	ReceivedIntentRev int           `json:"received_intent_rev"`
+	CreatedAt         string        `json:"created_at"`
+	// IntentRev is the assignment's revision: what this result was an answer to.
+	IntentRev int `json:"intent_rev"`
+}
+
+var ResultStatuses = []string{"done", "partial", "blocked", "failed"}
+
+// DeliveryConflict: the same delivery key arrived twice with different
+// content. The first delivery stands; the second was not recorded.
+type DeliveryConflict struct{ Existing Result }
+
+func (e *DeliveryConflict) Error() string {
+	return fmt.Sprintf("delivery key %q was already used by %s with different content (status %s, %s). Nothing was overwritten; deliver under a new --key if this is a genuine further report",
+		e.Existing.DeliveryKey, e.Existing.ID, e.Existing.Status, e.Existing.CreatedAt)
+}
+
+// AddResult records a report. Delivering identical content again (or the
+// same key and content) is a no-op that returns the first record with
+// duplicate=true. The result is accepted whatever the current objective is.
+func (s *Store) AddResult(r Result) (out Result, duplicate bool, err error) {
+	ok := false
+	for _, st := range ResultStatuses {
+		ok = ok || st == r.Status
+	}
+	if !ok {
+		return r, false, fmt.Errorf("unknown result status %q (one of %s)", r.Status, strings.Join(ResultStatuses, ", "))
+	}
+	r.Body = strings.TrimSpace(r.Body)
+	if r.Body == "" {
+		return r, false, fmt.Errorf("empty result: say what was done, what was observed and what remains uncertain")
+	}
+	sum := sha256.Sum256([]byte(r.Status + "\n" + r.Body))
+	r.ContentSHA = hex.EncodeToString(sum[:])
+	if r.DeliveryKey == "" {
+		r.DeliveryKey = "content:" + r.ContentSHA[:16]
+	}
+	err = s.tx(func(tx *sql.Tx) error {
+		a, err := scanAssign(tx.QueryRow(`SELECT `+assignCols+` FROM assignment WHERE id=?`, r.AssignmentID))
+		if err != nil {
+			return notFound("assignment", r.AssignmentID, err)
+		}
+		prev, err := scanResult(tx.QueryRow(`SELECT `+resultCols+` FROM result r JOIN assignment a ON a.id=r.assignment_id WHERE r.assignment_id=? AND r.delivery_key=?`, r.AssignmentID, r.DeliveryKey))
+		if err == nil {
+			if prev.ContentSHA == r.ContentSHA {
+				out, duplicate = prev, true
+				return nil
+			}
+			return &DeliveryConflict{Existing: prev}
+		} else if err != sql.ErrNoRows {
+			return err
+		}
+		cur, err := currentIntent(tx, a.WorkID)
+		if err != nil {
+			return err
+		}
+		if r.ID, err = nextID(tx, "R"); err != nil {
+			return err
+		}
+		r.WorkID, r.IntentRev, r.ReceivedIntentRev, r.CreatedAt = a.WorkID, a.IntentRev, cur.Rev, s.now()
+		if r.Author == "" {
+			r.Author = a.Participant
+		}
+		_, err = tx.Exec(`INSERT INTO result(id,assignment_id,work_id,author,status,body,delivery_key,content_sha,source,source_relation,received_intent_rev,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
+			r.ID, r.AssignmentID, r.WorkID, r.Author, r.Status, r.Body, r.DeliveryKey, r.ContentSHA, js(r.Source), r.SourceRelation, r.ReceivedIntentRev, r.CreatedAt)
+		out = r
+		return err
+	})
+	return out, duplicate, err
+}
+
+const resultCols = `r.id,r.assignment_id,r.work_id,r.author,r.status,r.body,r.delivery_key,r.content_sha,r.source,r.source_relation,r.received_intent_rev,r.created_at,a.intent_rev`
+
+func scanResult(r interface{ Scan(...any) error }) (Result, error) {
+	var x Result
+	var src string
+	if err := r.Scan(&x.ID, &x.AssignmentID, &x.WorkID, &x.Author, &x.Status, &x.Body, &x.DeliveryKey, &x.ContentSHA, &src, &x.SourceRelation, &x.ReceivedIntentRev, &x.CreatedAt, &x.IntentRev); err != nil {
+		return x, err
+	}
+	if err := json.Unmarshal([]byte(src), &x.Source); err != nil {
+		return x, fmt.Errorf("%w: result %s has an unreadable source snapshot: %v", ErrUnusable, x.ID, err)
+	}
+	return x, nil
+}
+
+func (s *Store) Result(id string) (Result, error) {
+	r, err := scanResult(s.db.QueryRow(`SELECT `+resultCols+` FROM result r JOIN assignment a ON a.id=r.assignment_id WHERE r.id=?`, id))
+	return r, notFound("result", id, err)
+}
+
+func (s *Store) Results(workID string) ([]Result, error) {
+	rows, err := s.db.Query(`SELECT `+resultCols+` FROM result r JOIN assignment a ON a.id=r.assignment_id WHERE r.work_id=? ORDER BY CAST(substr(r.id,2) AS INTEGER)`, workID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Result
+	for rows.Next() {
+		r, err := scanResult(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// Reconciliation is the owner's judgment of how a result bears on one
+// objective revision. Without one, a result on an earlier objective counts
+// for nothing under the current one.
+type Reconciliation struct {
+	ID        string `json:"id"`
+	ResultID  string `json:"result_id"`
+	IntentRev int    `json:"intent_rev"`
+	Verdict   string `json:"verdict"`
+	Note      string `json:"note,omitempty"`
+	Author    string `json:"author"`
+	CreatedAt string `json:"created_at"`
+}
+
+var Verdicts = []string{"applies", "partial", "evidence-only", "obsolete"}
+
+func (s *Store) Reconcile(resultID, verdict, note, actor string) (Reconciliation, error) {
+	ok := false
+	for _, v := range Verdicts {
+		ok = ok || v == verdict
+	}
+	if !ok {
+		return Reconciliation{}, fmt.Errorf("unknown verdict %q (one of %s)", verdict, strings.Join(Verdicts, ", "))
+	}
+	var rc Reconciliation
+	err := s.tx(func(tx *sql.Tx) error {
+		var workID string
+		if err := tx.QueryRow(`SELECT work_id FROM result WHERE id=?`, resultID).Scan(&workID); err != nil {
+			return notFound("result", resultID, err)
+		}
+		cur, err := currentIntent(tx, workID)
+		if err != nil {
+			return err
+		}
+		id, err := nextID(tx, "C")
+		if err != nil {
+			return err
+		}
+		rc = Reconciliation{ID: id, ResultID: resultID, IntentRev: cur.Rev, Verdict: verdict, Note: note, Author: actor, CreatedAt: s.now()}
+		_, err = tx.Exec(`INSERT INTO reconciliation(id,result_id,intent_rev,verdict,note,author,created_at) VALUES(?,?,?,?,?,?,?)`,
+			rc.ID, rc.ResultID, rc.IntentRev, rc.Verdict, rc.Note, rc.Author, rc.CreatedAt)
+		return err
+	})
+	return rc, err
+}
+
+func (s *Store) Reconciliations(workID string) ([]Reconciliation, error) {
+	rows, err := s.db.Query(`SELECT c.id,c.result_id,c.intent_rev,c.verdict,c.note,c.author,c.created_at FROM reconciliation c JOIN result r ON r.id=c.result_id WHERE r.work_id=? ORDER BY CAST(substr(c.id,2) AS INTEGER)`, workID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Reconciliation
+	for rows.Next() {
+		var c Reconciliation
+		if err := rows.Scan(&c.ID, &c.ResultID, &c.IntentRev, &c.Verdict, &c.Note, &c.Author, &c.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}

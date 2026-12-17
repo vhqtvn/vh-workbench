@@ -1,0 +1,409 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"os/signal"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/vhqtvn/vh-workbench/internal/artifact"
+	"github.com/vhqtvn/vh-workbench/internal/gitx"
+	"github.com/vhqtvn/vh-workbench/internal/store"
+	"github.com/vhqtvn/vh-workbench/internal/view"
+	"github.com/vhqtvn/vh-workbench/internal/workspace"
+)
+
+type multiFlag []string
+
+func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
+func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
+
+// target resolves the work (and default actor) from --for A or a work id.
+func (c *ctx) target(s *workspace.Session, forA string, pos []string) (workID, assignID, fallback string, rest []string, err error) {
+	if forA != "" {
+		a, err := s.Store.Assignment(store.NormID(forA))
+		if err != nil {
+			return "", "", "", nil, err
+		}
+		return a.WorkID, a.ID, a.Participant, pos, nil
+	}
+	workID, rest, err = c.workArg(s, pos)
+	return workID, "", "", rest, err
+}
+
+// relTo expresses p relative to the workspace when it is inside it.
+func relTo(root, p string) string {
+	if rel, err := filepath.Rel(root, p); err == nil && !strings.HasPrefix(rel, "..") {
+		return filepath.ToSlash(rel)
+	}
+	return p
+}
+
+func (c *ctx) abs(p string) string {
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(c.cwd(), p)
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		return r
+	}
+	return filepath.Clean(p)
+}
+
+const maxCapture = 32 << 20
+
+// capWriter keeps at most max bytes and remembers that it dropped the rest.
+type capWriter struct {
+	mu        sync.Mutex
+	w         io.Writer
+	n, max    int64
+	truncated bool
+}
+
+func (c *capWriter) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if room := c.max - c.n; room > 0 {
+		q := p
+		if int64(len(q)) > room {
+			q, c.truncated = q[:room], true
+		}
+		n, _ := c.w.Write(q)
+		c.n += int64(n)
+	} else {
+		c.truncated = true
+	}
+	return len(p), nil
+}
+
+func cmdRun(c *ctx, args []string) error {
+	fs := c.flags("run")
+	forA := fs.String("for", "", "the assignment this run belongs to")
+	checks := fs.String("checks", "", "what a zero exit is meant to show (one criterion, not the objective)")
+	var inputs multiFlag
+	fs.Var(&inputs, "input", "a file this run is about; its hash is recorded (repeatable)")
+	quiet := fs.Bool("quiet", false, "do not echo the command's output")
+	pos, argv, err := c.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(argv) == 0 {
+		return usageErr("usage: vhwb run [W] [--for A] [--checks TEXT] [--input PATH] -- COMMAND [ARGS...]")
+	}
+	s, err := c.session()
+	if err != nil {
+		return err
+	}
+	workID, assignID, fallback, _, err := c.target(s, *forA, pos)
+	if err != nil {
+		return err
+	}
+	e := store.Execution{WorkID: workID, AssignmentID: assignID, Argv: argv, Cwd: c.cwd(), Criterion: *checks, Source: s.Snapshot(), Actor: c.actor(s, fallback)}
+	for _, in := range inputs {
+		p := c.abs(in)
+		sha, size, err := artifact.HashFile(p)
+		if err != nil {
+			return fmt.Errorf("input %s: %w (nothing was run)", in, err)
+		}
+		e.Inputs = append(e.Inputs, store.Input{Path: relTo(s.Workspace.Path, p), SHA256: sha, Size: size})
+	}
+	// Step 1: the request is durable before anything runs.
+	if e, err = s.Store.RequestExecution(e); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp("", "vhwb-run-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	capw := &capWriter{w: tmp, max: maxCapture}
+	var echoOut, echoErr io.Writer = c.out, c.errw
+	if *quiet || c.json {
+		echoOut, echoErr = io.Discard, io.Discard
+	}
+	cmd := exec.Command(argv[0], argv[1:]...)
+	cmd.Dir = c.cwd()
+	cmd.Stdin = c.stdin
+	cmd.Stdout = io.MultiWriter(capw, echoOut)
+	cmd.Stderr = io.MultiWriter(capw, echoErr)
+	cmd.Env = append(os.Environ(), "VHWB_EXECUTION="+e.ID, "VHWB_WORK="+workID)
+
+	// The child gets terminal signals itself; we must outlive it to record the outcome.
+	sig := make(chan os.Signal, 4)
+	signal.Notify(sig, os.Interrupt)
+	defer signal.Stop(sig)
+
+	exit := 0
+	if err := cmd.Start(); err != nil {
+		// Never started: that is known, so record it rather than leaving it open.
+		fmt.Fprintf(capw, "vhwb: could not start %q: %v\n", argv[0], err)
+		fmt.Fprintf(c.errw, "vhwb: could not start %q: %v\n", argv[0], err)
+		exit = 127
+	} else {
+		// Step 2: started. If this process dies now, the record says so.
+		if err := s.Store.StartExecution(e.ID); err != nil {
+			fmt.Fprintln(c.errw, "vhwb: warning: could not record start:", err)
+		}
+		if err := cmd.Wait(); err != nil {
+			var ee *exec.ExitError
+			if errors.As(err, &ee) {
+				exit = ee.ExitCode()
+			} else {
+				exit = 126
+			}
+		}
+	}
+	if capw.truncated {
+		fmt.Fprintf(tmp, "\n[vhwb: output truncated at %d bytes]\n", maxCapture)
+	}
+	tmp.Seek(0, io.SeekStart)
+	sha, size, err := s.Artifacts.Put(tmp)
+	tmp.Close()
+	if err != nil {
+		return fmt.Errorf("the command exited %d but its output could not be stored: %w", exit, err)
+	}
+	// Step 3: the observed outcome.
+	if err := s.Store.FinishExecution(e.ID, exit, sha, size); err != nil {
+		return fmt.Errorf("the command exited %d but that could not be recorded (%s stays 'started'): %w", exit, e.ID, err)
+	}
+	e, _ = s.Store.Execution(e.ID)
+	c.exit = exit
+	return c.emit(e, func(w io.Writer) {
+		fmt.Fprintf(c.errw, "-- %s: exit %d, %d bytes of output kept, source %s. Open: vhwb show %s\n", e.ID, exit, size, e.Source.Short(), e.ID)
+	})
+}
+
+func cmdAttach(c *ctx, args []string) error {
+	fs := c.flags("attach")
+	forA := fs.String("for", "", "the assignment this was produced under")
+	label := fs.String("label", "", "what this is")
+	cp := fs.Bool("copy", false, "keep a snapshot in the artifact store instead of referencing the file in place")
+	pos, _, err := c.parse(args)
+	if err != nil {
+		return err
+	}
+	s, err := c.session()
+	if err != nil {
+		return err
+	}
+	workID, assignID, fallback, pos, err := c.target(s, *forA, pos)
+	if err != nil {
+		return err
+	}
+	if len(pos) == 0 {
+		return usageErr("usage: vhwb attach [W] PATH|URL... [--copy] [--label L] [--for A]")
+	}
+	var out []store.Resource
+	for _, p := range pos {
+		r := store.Resource{WorkID: workID, AssignmentID: assignID, Label: *label, AddedBy: c.actor(s, fallback), Source: s.Snapshot()}
+		if strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://") {
+			r.Kind, r.Ref = "url", p
+		} else {
+			abs := c.abs(p)
+			st, err := os.Stat(abs)
+			if err != nil {
+				return fmt.Errorf("%s: %w", p, err)
+			}
+			if st.IsDir() {
+				return fmt.Errorf("%s is a directory; attach files", p)
+			}
+			r.Kind, r.Ref = "file", relTo(s.Workspace.Path, abs)
+			if *cp {
+				f, err := os.Open(abs)
+				if err != nil {
+					return err
+				}
+				r.SHA256, r.Size, err = s.Artifacts.Put(f)
+				f.Close()
+				if err != nil {
+					return err
+				}
+				r.Kind = "artifact"
+			} else if r.SHA256, r.Size, err = artifact.HashFile(abs); err != nil {
+				return err
+			}
+		}
+		if r, err = s.Store.AddResource(r); err != nil {
+			return err
+		}
+		out = append(out, r)
+	}
+	return c.emit(out, func(w io.Writer) {
+		for _, r := range out {
+			how := "referenced in place"
+			if r.Kind == "artifact" {
+				how = "snapshot kept"
+			} else if r.Kind == "url" {
+				how = "link"
+			}
+			fmt.Fprintf(w, "%s  %s (%s, sha256 %s) on %s\n", r.ID, r.Ref, how, short(r.SHA256), r.WorkID)
+		}
+	})
+}
+
+func cmdShow(c *ctx, args []string) error {
+	fs := c.flags("show")
+	raw := fs.Bool("raw", false, "print only the content (package text, captured output, file bytes)")
+	patch := fs.Bool("patch", false, "for an assignment: the uncommitted changes kept at handoff")
+	pos, _, err := c.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 || !isID(pos[0], "WARXFN") {
+		return usageErr("usage: vhwb show ID   (W work, A assignment, R result, X execution, F material, N entry)")
+	}
+	id := store.NormID(pos[0])
+	if id[0] == 'W' {
+		return workShow(c, append([]string{id}, flagsBack(c)...))
+	}
+	s, err := c.session()
+	if err != nil {
+		return err
+	}
+	blob := func(sha, what string) ([]byte, error) {
+		if sha == "" {
+			return nil, fmt.Errorf("%s has no stored %s", id, what)
+		}
+		b, err := s.Artifacts.Read(sha)
+		if err != nil {
+			return nil, fmt.Errorf("%s: its %s is missing from the artifact store (%s): %w", id, what, s.Artifacts.Dir, err)
+		}
+		return b, nil
+	}
+	switch id[0] {
+	case 'A':
+		a, err := s.Store.Assignment(id)
+		if err != nil {
+			return err
+		}
+		sha, what := a.PackageSHA, "context package"
+		if *patch {
+			sha, what = a.PatchSHA, "uncommitted-changes patch"
+		}
+		b, err := blob(sha, what)
+		if err != nil {
+			return err
+		}
+		if *raw || *patch {
+			_, err = c.out.Write(b)
+			return err
+		}
+		return c.emit(map[string]any{"assignment": a, "package": string(b)}, func(w io.Writer) {
+			fmt.Fprintf(w, "%s -> %s  %s  objective r%d  source %s  [%s]  by %s at %s\n\n--- the package that was handed over ---\n%s", a.ID, a.Participant, a.Purpose, a.IntentRev, a.Source.Short(), a.Status, a.CreatedBy, a.CreatedAt, b)
+		})
+	case 'R':
+		r, err := s.Store.Result(id)
+		if err != nil {
+			return err
+		}
+		if *raw {
+			fmt.Fprintln(c.out, r.Body)
+			return nil
+		}
+		return c.emit(r, func(w io.Writer) {
+			fmt.Fprintf(w, "%s  [%s] by %s on %s at %s\nanswers objective r%d (objective was r%d when it arrived)\nsource %s (%s relative to the assignment)\n\n%s\n", r.ID, r.Status, r.Author, r.AssignmentID, r.CreatedAt, r.IntentRev, r.ReceivedIntentRev, r.Source.Short(), r.SourceRelation, r.Body)
+		})
+	case 'X':
+		e, err := s.Store.Execution(id)
+		if err != nil {
+			return err
+		}
+		var out []byte
+		var outErr error
+		if e.State == "finished" {
+			out, outErr = blob(e.OutputSHA, "captured output")
+		}
+		if *raw {
+			if outErr != nil {
+				return outErr
+			}
+			_, err = c.out.Write(out)
+			return err
+		}
+		v := map[string]any{"execution": e, "outcome": e.Outcome(), "output": string(out)}
+		if outErr != nil {
+			v["output_error"] = outErr.Error()
+		}
+		return c.emit(v, func(w io.Writer) {
+			fmt.Fprintf(w, "%s  %s\n  command   %s\n  cwd       %s\n  by        %s, under objective r%d\n  source    %s\n  requested %s  started %s  finished %s\n", e.ID, e.Outcome(), strings.Join(e.Argv, " "), e.Cwd, e.Actor, e.IntentRev, e.Source.Short(), e.RequestedAt, orDash(e.StartedAt), orDash(e.FinishedAt))
+			if e.Criterion != "" {
+				fmt.Fprintf(w, "  checks    %s\n", e.Criterion)
+			}
+			for _, in := range e.Inputs {
+				fmt.Fprintf(w, "  input     %s sha256:%s (%d bytes)\n", in.Path, in.SHA256, in.Size)
+			}
+			if outErr != nil {
+				fmt.Fprintf(w, "\n%v\n", outErr)
+			} else if e.State == "finished" {
+				fmt.Fprintf(w, "\n--- output (%d bytes) ---\n%s", len(out), out)
+			}
+		})
+	case 'F':
+		r, err := s.Store.Resource(id)
+		if err != nil {
+			return err
+		}
+		state := view.ResourceState(s, r)
+		var content []byte
+		switch r.Kind {
+		case "artifact":
+			content, _ = s.Artifacts.Read(r.SHA256)
+		case "file":
+			content, _ = os.ReadFile(view.ResourcePath(s, r))
+		}
+		if *raw {
+			if state == "missing" {
+				return fmt.Errorf("%s: %s is missing", id, r.Ref)
+			}
+			_, err = c.out.Write(content)
+			return err
+		}
+		return c.emit(map[string]any{"resource": r, "state": state}, func(w io.Writer) {
+			fmt.Fprintf(w, "%s  %s %s  [%s]  %s\n  added by %s at %s, source then %s\n  sha256 %s (%d bytes)\n", r.ID, r.Kind, r.Ref, state, r.Label, r.AddedBy, r.CreatedAt, r.Source.Short(), r.SHA256, r.Size)
+			switch state {
+			case "missing":
+				fmt.Fprintln(w, "\nThe referenced content is no longer there. The reference and its hash are kept.")
+				if r.Kind == "file" && r.Source.Head != "" {
+					fmt.Fprintf(w, "If it was committed, it may be recoverable: git show %s:%s\n", short(r.Source.Head), r.Ref)
+				}
+			case "changed":
+				fmt.Fprintf(w, "\nThe file has changed since it was attached; what follows is its CURRENT content.\n\n%s", content)
+			case "unverified":
+			default:
+				fmt.Fprintf(w, "\n%s", content)
+			}
+		})
+	default:
+		e, err := s.Store.Entry(id)
+		if err != nil {
+			return err
+		}
+		if e.Private && c.actor(s, "") != s.Config.Owner {
+			return fmt.Errorf("%s is a private owner note", id)
+		}
+		return c.emit(e, func(w io.Writer) {
+			fmt.Fprintf(w, "%s  %s by %s at %s (under objective r%d)\n\n%s\n", e.ID, e.Kind, e.Author, e.CreatedAt, e.IntentRev, e.Body)
+		})
+	}
+}
+
+// flagsBack re-creates the common flags for delegating to another command.
+func flagsBack(c *ctx) []string {
+	var out []string
+	if c.json {
+		out = append(out, "--json")
+	}
+	if c.as != "" {
+		out = append(out, "--as", c.as)
+	}
+	if c.dir != "" {
+		out = append(out, "-C", c.dir)
+	}
+	return out
+}
+
+var _ = gitx.Available
