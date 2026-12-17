@@ -11,8 +11,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -23,9 +25,15 @@ type Snapshot struct {
 	Head      string `json:"head,omitempty"`       // commit id; empty on an unborn branch
 	Branch    string `json:"branch,omitempty"`     // label only; empty when detached
 	Dirty     bool   `json:"dirty,omitempty"`
-	DirtyHash string `json:"dirty_hash,omitempty"` // fingerprint of tracked diff + untracked content
+	DirtyHash string `json:"dirty_hash,omitempty"` // fingerprint of every uncommitted path and its content
 	Untracked int    `json:"untracked,omitempty"`
+	// Files maps each uncommitted path to a hash of its working-tree content
+	// ("deleted" when removed). It is what lets two snapshots be compared
+	// file by file. Omitted when there are more than maxFiles paths.
+	Files map[string]string `json:"files,omitempty"`
 }
+
+const maxFiles = 400
 
 // Short renders the snapshot for humans.
 func (s Snapshot) Short() string {
@@ -104,32 +112,104 @@ func Take(dir string) (Snapshot, error) {
 		return s, nil
 	}
 	s.Dirty = true
-	h := sha256.New()
-	h.Write([]byte(st))
-	if s.Head != "" {
-		d, err := run(s.Root, "diff", "HEAD", "--binary", "--no-ext-diff")
-		if err != nil {
-			return s, err
+	files := map[string]string{}
+	var hashable []string
+	toks := strings.Split(strings.TrimRight(st, "\x00"), "\x00")
+	for i := 0; i < len(toks); i++ {
+		t := toks[i]
+		if len(t) < 4 {
+			continue
 		}
-		h.Write([]byte(d))
+		code, path := t[:2], t[3:]
+		if code[0] == 'R' || code[0] == 'C' {
+			i++ // the following token is the path it was renamed or copied from
+		}
+		if code == "??" {
+			s.Untracked++
+		}
+		if fi, err := os.Lstat(filepath.Join(s.Root, path)); err != nil {
+			files[path] = "deleted"
+		} else if !fi.Mode().IsRegular() {
+			files[path] = "not-a-file:" + fi.Mode().Type().String()
+		} else {
+			hashable = append(hashable, path)
+		}
 	}
-	// Untracked files are invisible to diff; hash their content too.
-	un, err := run(s.Root, "ls-files", "--others", "--exclude-standard", "-z")
-	if err != nil {
-		return s, err
-	}
-	if un != "" {
-		names := strings.Split(strings.TrimRight(un, "\x00"), "\x00")
-		s.Untracked = len(names)
-		cmd := exec.Command("git", "hash-object", "--stdin-paths")
+	if len(hashable) > 0 {
+		cmd := exec.Command("git", "hash-object", "--no-filters", "--stdin-paths")
 		cmd.Dir = s.Root
-		cmd.Stdin = strings.NewReader(strings.Join(names, "\n") + "\n")
-		if out, err := cmd.Output(); err == nil {
-			h.Write(out)
+		cmd.Stdin = strings.NewReader(strings.Join(hashable, "\n") + "\n")
+		out, err := cmd.Output()
+		hashes := strings.Fields(string(out))
+		for i, p := range hashable {
+			if err == nil && i < len(hashes) {
+				files[p] = hashes[i]
+			} else {
+				files[p] = "unreadable"
+			}
 		}
+	}
+	paths := make([]string, 0, len(files))
+	for p := range files {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	h := sha256.New()
+	for _, p := range paths {
+		fmt.Fprintf(h, "%s\x00%s\x00", p, files[p])
 	}
 	s.DirtyHash = hex.EncodeToString(h.Sum(nil))
+	if len(files) <= maxFiles {
+		s.Files = files
+	}
 	return s, nil
+}
+
+// Changed lists the paths whose content differs between two snapshots of the
+// same repository, sorted. ok is false when that cannot be determined (no
+// git, a commit is missing, or a snapshot did not record its files).
+func Changed(dir string, a, b Snapshot) (paths []string, ok bool) {
+	if !a.Git || !b.Git || (a.Dirty && a.Files == nil) || (b.Dirty && b.Files == nil) {
+		return nil, false
+	}
+	set := map[string]bool{}
+	if a.Head != b.Head {
+		if a.Head == "" || b.Head == "" {
+			return nil, false
+		}
+		out, err := run(dir, "diff", "--name-only", "-z", a.Head, b.Head)
+		if err != nil {
+			return nil, false
+		}
+		for _, p := range strings.Split(strings.TrimRight(out, "\x00"), "\x00") {
+			if p != "" {
+				set[p] = true
+			}
+		}
+		// A path dirty on either side may or may not end up equal; say it differs.
+		for p := range a.Files {
+			set[p] = true
+		}
+		for p := range b.Files {
+			set[p] = true
+		}
+	} else {
+		for p, h := range a.Files {
+			if b.Files[p] != h {
+				set[p] = true
+			}
+		}
+		for p := range b.Files {
+			if _, in := a.Files[p]; !in {
+				set[p] = true
+			}
+		}
+	}
+	for p := range set {
+		paths = append(paths, p)
+	}
+	sort.Strings(paths)
+	return paths, true
 }
 
 // Patch returns the uncommitted tracked changes as a binary-safe patch.

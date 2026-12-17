@@ -51,12 +51,79 @@ func TestRunRecordsWhatActuallyHappened(t *testing.T) {
 	if at(v, "executions", 0, "source_unchanged_since") != false {
 		t.Fatal("evidence still looks current after the source changed")
 	}
-	mustContain(t, e.ok(dir, "work", "show"), "SOURCE HAS CHANGED since")
+	mustContain(t, e.ok(dir, "work", "show"), "on EARLIER SOURCE: 2 run(s)", "changed since: data.txt")
 
 	// A missing input means nothing runs and nothing is recorded.
 	e.fails(1, dir, "run", "--input", "nope.txt", "--", "true")
 	if n := len(list(e.js(dir, "work", "show"), "executions")); n != 2 {
 		t.Fatalf("%d executions, want 2", n)
+	}
+}
+
+// Runs against the source as it is now lead ESTABLISHED in full; runs made
+// against earlier source stay visible, one line each, in a separate block.
+func TestEarlierSourceEvidenceIsCompactAndSeparate(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "x")
+	e.ok(dir, "run", "--checks", "old data has beta", "--", "grep", "-c", "beta", "data.txt") // X2
+	e.ok(dir, "run", "--", "true")                                                            // X3
+
+	// Before the source changes nothing is set apart.
+	mustNotContain(t, e.ok(dir, "work", "show"), "EARLIER SOURCE", "no finished run against the source as it is now")
+
+	// The source changes: nothing established is about the current source.
+	write(t, filepath.Join(dir, "data.txt"), "alpha\nbeta\ngamma\n")
+	text := e.ok(dir, "work", "show")
+	mustContain(t, text, "no finished run against the source as it is now", "EARLIER SOURCE: 2 run(s)")
+
+	e.ok(dir, "run", "--checks", "new data has gamma", "--", "grep", "-c", "gamma", "data.txt") // X4
+	e.ok(dir, "add", "decision", "ship it")
+	before := e.js(dir, "work", "show")
+	text = e.ok(dir, "work", "show")
+	mustNotContain(t, text, "no finished run against the source as it is now")
+	est := text[strings.Index(text, "ESTABLISHED"):]
+	if i := strings.Index(est[1:], "\n\n"); i >= 0 {
+		est = est[:i+1]
+	}
+	sep := strings.Index(est, "EARLIER SOURCE: 2 run(s)")
+	if sep < 0 {
+		t.Fatalf("no separate block for earlier-source runs in:\n%s", est)
+	}
+	now, old := est[:sep], est[sep:]
+	// Current evidence comes first, in full, with the owner's decision.
+	mustContain(t, now, "X4  exit 0", "checks: new data has gamma", "source unchanged since", "ship it")
+	mustNotContain(t, now, "X2", "X3")
+	// Earlier evidence is still there, attributed to its source, one line per run.
+	mustNotContain(t, old, "X4", "source unchanged since")
+	for _, id := range []string{"X2", "X3"} {
+		n := 0
+		for _, l := range strings.Split(old, "\n") {
+			if strings.Contains(l, id+"  exit 0") {
+				n++
+				if !strings.Contains(l, "(r1, was ") {
+					t.Fatalf("%s does not say which source it ran against: %q", id, l)
+				}
+			}
+		}
+		if n != 1 {
+			t.Fatalf("%s appears on %d lines of the earlier-source block, want 1:\n%s", id, n, old)
+		}
+	}
+	mustContain(t, old, "checks: old data has beta")
+	// ... each followed by the files that differ from the source as it is now.
+	if got := len(strings.Split(strings.TrimSpace(old), "\n")); got != 5 || strings.Count(old, "changed since: data.txt") != 2 {
+		t.Fatalf("earlier-source block is %d lines, want a heading and 2 runs with their changed files:\n%s", got, old)
+	}
+	if got := list(e.js(dir, "work", "show"), "executions", 0, "changed_since"); len(got) != 1 || got[0] != "data.txt" {
+		t.Fatalf("changed_since = %v, want [data.txt]", got)
+	}
+
+	// The JSON view is untouched: same executions, same order, same flags.
+	after := e.js(dir, "work", "show")
+	for i, want := range []bool{false, false, true} {
+		if at(after, "executions", i, "source_unchanged_since") != want || str(at(after, "executions", i), "id") != str(at(before, "executions", i), "id") {
+			t.Fatalf("execution %d changed in JSON: %v", i, at(after, "executions", i))
+		}
 	}
 }
 

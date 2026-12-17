@@ -52,8 +52,9 @@ func New(h home.Home, hosts []string) *Server {
 	rand.Read(b)
 	s := &Server{Home: h, Hosts: hosts, token: hex.EncodeToString(b)}
 	s.tmpl = template.Must(template.New("").Funcs(template.FuncMap{
-		"clip": view.Clip,
-		"join": func(a []string) string { return strings.Join(a, " ") },
+		"clip":  view.Clip,
+		"paths": func(p []string, known bool) string { return view.Paths(p, known, 12) },
+		"join":  func(a []string) string { return strings.Join(a, " ") },
 		"when": func(ts string) string {
 			if len(ts) >= 16 {
 				return ts[:10] + " " + ts[11:16] + "Z"
@@ -275,6 +276,8 @@ func (s *Server) work(w http.ResponseWriter, r *http.Request) {
 		O           *view.Overview
 		P           string
 		HistoryDesc []hist
+		Current     []view.ExecView // finished, on the source as it is now
+		Earlier     []view.ExecView // finished, on source that has since changed
 		Unknown     []view.ExecView
 		Awaiting    []view.AssignmentView
 	}{page: s.page(r, o.Work.ID+" "+o.Work.Title, crumb{"./", o.ProjectName}), O: o, P: "p/" + sess.Project.ID}
@@ -282,8 +285,13 @@ func (s *Server) work(w http.ResponseWriter, r *http.Request) {
 		data.HistoryDesc = append(data.HistoryDesc, hist{o.History[i], o.History[i-1]})
 	}
 	for _, e := range o.Executions {
-		if e.State != "finished" {
+		switch {
+		case e.State != "finished":
 			data.Unknown = append(data.Unknown, e)
+		case e.SourceCurrent:
+			data.Current = append(data.Current, e)
+		default:
+			data.Earlier = append(data.Earlier, e)
 		}
 	}
 	for _, a := range o.Assignments {

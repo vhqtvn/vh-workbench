@@ -170,7 +170,9 @@ Run these from the workspace. They need no other setup.
 - `+"`vhwb run --for %[1]s --checks \"<what a zero exit shows>\" -- <command...>`"+` — run a test or tool so the workbench records the real exit code and output. A result you only describe is a claim; one run this way is evidence.
 - `+"`vhwb attach --for %[1]s <path>`"+` — reference a file as material or evidence (`+"`--copy`"+` keeps a snapshot).
 - `+"`vhwb add observation|hypothesis|proposal|candidate --for %[1]s \"<text>\"`"+` — record something as you go. Say under what conditions you observed it.
-- `+"`vhwb report %[1]s --status done|partial|blocked|failed --file <report.md>`"+` — deliver your result (or `+"`-m \"<text>\"`"+`). State what you did, what you verified and how, and what remains uncertain.
+- `+"`vhwb report %[1]s --status done|partial|blocked|failed -m \"<text>\"`"+` — deliver your result (for a long one, pipe it: `+"`--file -`"+`; avoid writing a report file into the workspace). State what you did, what you verified and how, and what remains uncertain. To correct a report, deliver another: both are kept.
+
+Evidence is tied to the exact source it ran on, including uncommitted and untracked files. `+"`vhwb check %[1]s`"+` lists the files that differ from the handoff source; if files you did not touch are changing, someone else is working in the tree — record that as an observation instead of re-running until it looks clean.
 
 If something you need is missing, report `+"`blocked`"+` and name it instead of guessing. You may question the objective, the decomposition or the approach: record it with `+"`vhwb add proposal`"+`. Changing the objective is the owner's decision, not yours.
 

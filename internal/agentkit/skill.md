@@ -65,9 +65,15 @@ reconciliation are the owner's; the CLI will refuse them for you.
 
 ## Report
 
-    vhwb report A7 --status done|partial|blocked|failed --file report.md
+    vhwb report A7 --status done|partial|blocked|failed -m "..."      # or pipe a long report: --file -
 
 Say what you did, what you verified and how (cite `X` ids), what you did not
 verify, and what remains uncertain. If you lack information you need, report
 `blocked` and name it; do not guess, and do not report `done` for something
-you could not check. Reporting twice with the same content is harmless.
+you could not check. Reporting twice with the same content is harmless; to
+correct a report, deliver another one — both are kept.
+
+Evidence is tied to the exact source it ran on, uncommitted and untracked
+files included. `vhwb work show` and `vhwb check A7` name the files that have
+changed since; if files you did not touch are changing, say so in an
+observation rather than re-running until the evidence looks current.

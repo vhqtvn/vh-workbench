@@ -54,6 +54,8 @@ type Session struct {
 	Workspace registry.Workspace
 	Store     *store.Store
 	Artifacts artifact.Store
+
+	snap *gitx.Snapshot
 }
 
 func (s *Session) Close() {
@@ -65,10 +67,14 @@ func (s *Session) Close() {
 	}
 }
 
-// Snapshot captures the current source state of the session's workspace.
+// Snapshot returns the source state of the session's workspace, captured
+// once per session: a session is one short command or one web request.
 func (s *Session) Snapshot() gitx.Snapshot {
-	snap, _ := gitx.Take(s.Workspace.Path)
-	return snap
+	if s.snap == nil {
+		snap, _ := gitx.Take(s.Workspace.Path)
+		s.snap = &snap
+	}
+	return *s.snap
 }
 
 // ProjectFile reads the workspace's optional project file.

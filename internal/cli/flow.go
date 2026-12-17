@@ -11,6 +11,7 @@ import (
 	"github.com/vhqtvn/vh-workbench/internal/gitx"
 	"github.com/vhqtvn/vh-workbench/internal/handoff"
 	"github.com/vhqtvn/vh-workbench/internal/store"
+	"github.com/vhqtvn/vh-workbench/internal/view"
 	"github.com/vhqtvn/vh-workbench/internal/workspace"
 )
 
@@ -73,6 +74,8 @@ type checkReport struct {
 	SourceNow        gitx.Snapshot    `json:"source_now"`
 	SourceRelation   gitx.Relation    `json:"source_relation"`
 	BranchMoved      bool             `json:"branch_moved"`
+	Changed          []string         `json:"files_changed_since_handoff"`
+	ChangedKnown     bool             `json:"files_changed_known"`
 	Reported         []string         `json:"reported"`
 }
 
@@ -99,6 +102,10 @@ func buildCheck(s *workspace.Session, a store.Assignment) (checkReport, error) {
 		}
 	}
 	r.SourceRelation = relation(s, a.Source, r.SourceNow)
+	r.Changed, r.ChangedKnown = gitx.Changed(s.Workspace.Path, a.Source, r.SourceNow)
+	if r.Changed == nil {
+		r.Changed = []string{}
+	}
 	r.BranchMoved = a.Source.Branch != "" && a.Source.Branch == r.SourceNow.Branch && a.Source.Head != r.SourceNow.Head
 	rs, _ := s.Store.Results(a.WorkID)
 	for _, x := range rs {
@@ -175,6 +182,9 @@ func cmdCheck(c *ctx, args []string) error {
 			fmt.Fprint(w, "  (DOES NOT contain the handoff commit: different branch, reset or rebase)")
 		}
 		fmt.Fprintln(w)
+		if !a.Source.SameSource(r.SourceNow) {
+			fmt.Fprintf(w, "files that differ from the handoff source (yours and anyone else's): %s\n", view.Paths(r.Changed, r.ChangedKnown, 20))
+		}
 		if r.BranchMoved {
 			fmt.Fprintf(w, "branch %s has moved since handoff; the assignment still means commit %s.\n", a.Source.Branch, a.Source.Head)
 		}

@@ -41,7 +41,12 @@ type ExecView struct {
 	store.Execution
 	Outcome       string `json:"outcome"`
 	SourceCurrent bool   `json:"source_unchanged_since"`
-	OutputMissing bool   `json:"output_missing,omitempty"`
+	// ChangedSince names the files that differ between the source the
+	// command ran on and the source now; nil with ChangedKnown=false when
+	// that could not be determined.
+	ChangedSince  []string `json:"changed_since,omitempty"`
+	ChangedKnown  bool     `json:"changed_since_known,omitempty"`
+	OutputMissing bool     `json:"output_missing,omitempty"`
 }
 
 type ResourceView struct {
@@ -243,6 +248,9 @@ func Build(s *workspace.Session, workID string, private bool) (*Overview, error)
 	}
 	for _, e := range execs {
 		ev := ExecView{Execution: e, Outcome: e.Outcome(), SourceCurrent: e.Source.SameSource(o.Source)}
+		if !ev.SourceCurrent {
+			ev.ChangedSince, ev.ChangedKnown = gitx.Changed(s.Workspace.Path, e.Source, o.Source)
+		}
 		if e.OutputSHA != "" {
 			if _, err := s.Artifacts.Path(e.OutputSHA); err != nil {
 				ev.OutputMissing = true
@@ -282,3 +290,17 @@ func clip(s string, n int) string {
 
 // Clip shortens text to one line of at most n runes.
 func Clip(s string, n int) string { return clip(s, n) }
+
+// Paths renders a list of changed files for one line: the first few, then a count.
+func Paths(paths []string, known bool, max int) string {
+	if !known {
+		return "which files changed is not known"
+	}
+	if len(paths) == 0 {
+		return "no file differs"
+	}
+	if len(paths) <= max {
+		return strings.Join(paths, ", ")
+	}
+	return fmt.Sprintf("%s and %d more", strings.Join(paths[:max], ", "), len(paths)-max)
+}

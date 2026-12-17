@@ -60,8 +60,20 @@ func Text(o *Overview) string {
 		}
 	}
 
-	var est, claimed, open []string
+	// est holds what is established about the source as it is now; earlier
+	// holds finished runs made against source that has since changed, one line
+	// each, so they stay visible without crowding out the current evidence.
+	var est, earlier, claimed, open []string
+	currentRuns := 0
 	for _, e := range o.Executions {
+		if e.State == "finished" && !e.SourceCurrent {
+			line := fmt.Sprintf(" %s%s  %-7s `%s`", mark(e.ID), e.ID, e.Outcome, clip(strings.Join(e.Argv, " "), 50))
+			if e.Criterion != "" {
+				line += "  checks: " + clip(e.Criterion, 60)
+			}
+			earlier = append(earlier, line+fmt.Sprintf("  (r%d, was %s)\n        changed since: %s", e.IntentRev, e.Source.Short(), Paths(e.ChangedSince, e.ChangedKnown, 4)))
+			continue
+		}
 		src := "source unchanged since"
 		if !e.SourceCurrent {
 			src = "SOURCE HAS CHANGED since (was " + e.Source.Short() + ")"
@@ -73,6 +85,7 @@ func Text(o *Overview) string {
 		line += fmt.Sprintf("\n        r%d, by %s, %s; %s", e.IntentRev, e.Actor, when(e.RequestedAt), src)
 		if e.State == "finished" {
 			est = append(est, line)
+			currentRuns++
 		} else {
 			open = append(open, line)
 		}
@@ -127,6 +140,13 @@ func Text(o *Overview) string {
 		}
 		sec(title)
 		b.WriteString(strings.Join(lines, "\n") + "\n")
+	}
+	if len(earlier) > 0 {
+		if currentRuns == 0 {
+			est = append([]string{"  (no finished run against the source as it is now)"}, est...)
+		}
+		est = append(est, fmt.Sprintf("  -- on EARLIER SOURCE: %d run(s). Each held for the source it ran on; judge from the changed files whether it still holds --", len(earlier)))
+		est = append(est, earlier...)
 	}
 	list("ESTABLISHED  (run by the workbench, or decided/recorded by the owner)", est)
 	list("CLAIMED  (participants' reports; attributed, not independently verified)", claimed)
