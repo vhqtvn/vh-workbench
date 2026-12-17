@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
+	"time"
 
 	"github.com/vhqtvn/vh-workbench/internal/artifact"
 	"github.com/vhqtvn/vh-workbench/internal/gitx"
@@ -102,7 +104,7 @@ func cmdRun(c *ctx, args []string) error {
 	if err != nil {
 		return err
 	}
-	e := store.Execution{WorkID: workID, AssignmentID: assignID, Argv: argv, Cwd: c.cwd(), Criterion: *checks, Source: s.Snapshot(), Actor: c.actor(s, fallback)}
+	e := store.Execution{WorkID: workID, AssignmentID: assignID, Argv: argv, Cwd: c.cwd(), Criterion: strings.Join(strings.Fields(*checks), " "), Source: s.Snapshot(), Actor: c.actor(s, fallback)}
 	for _, in := range inputs {
 		p := c.abs(in)
 		sha, size, err := artifact.HashFile(p)
@@ -133,9 +135,13 @@ func cmdRun(c *ctx, args []string) error {
 	cmd.Env = append(os.Environ(), "VHWB_EXECUTION="+e.ID, "VHWB_WORK="+workID)
 
 	// The child gets terminal signals itself; we must outlive it to record the outcome.
+	// A termination request is passed on, and we still wait and record.
 	sig := make(chan os.Signal, 4)
-	signal.Notify(sig, os.Interrupt)
+	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	defer signal.Stop(sig)
+	// Once the command itself has exited, do not wait indefinitely on
+	// background processes that inherited its output.
+	cmd.WaitDelay = 2 * time.Second
 
 	exit := 0
 	if err := cmd.Start(); err != nil {
@@ -148,11 +154,25 @@ func cmdRun(c *ctx, args []string) error {
 		if err := s.Store.StartExecution(e.ID); err != nil {
 			fmt.Fprintln(c.errw, "vhwb: warning: could not record start:", err)
 		}
+		go func() {
+			for s := range sig {
+				if s == syscall.SIGTERM {
+					cmd.Process.Signal(s)
+				}
+			}
+		}()
 		if err := cmd.Wait(); err != nil {
 			var ee *exec.ExitError
-			if errors.As(err, &ee) {
+			switch {
+			case errors.As(err, &ee):
 				exit = ee.ExitCode()
-			} else {
+				if ws, ok := ee.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+					exit = 128 + int(ws.Signal()) // the shell convention for "killed by signal"
+					fmt.Fprintf(capw, "\n[vhwb: the command was killed by signal %d (%s)]\n", int(ws.Signal()), ws.Signal())
+				}
+			case errors.Is(err, exec.ErrWaitDelay):
+				fmt.Fprintf(capw, "\n[vhwb: the command exited 0 but left background processes holding its output; capture stopped]\n")
+			default:
 				exit = 126
 			}
 		}
@@ -199,7 +219,7 @@ func cmdAttach(c *ctx, args []string) error {
 	}
 	var out []store.Resource
 	for _, p := range pos {
-		r := store.Resource{WorkID: workID, AssignmentID: assignID, Label: *label, AddedBy: c.actor(s, fallback), Source: s.Snapshot()}
+		r := store.Resource{WorkID: workID, AssignmentID: assignID, Label: strings.Join(strings.Fields(*label), " "), AddedBy: c.actor(s, fallback), Source: s.Snapshot()}
 		if strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://") {
 			r.Kind, r.Ref = "url", p
 		} else {

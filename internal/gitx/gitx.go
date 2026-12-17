@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -57,12 +58,14 @@ func (s Snapshot) Short() string {
 }
 
 // SameSource reports whether two snapshots identify identical source content.
+// Outside git nothing is known about the content, so nothing is "the same".
 func (s Snapshot) SameSource(o Snapshot) bool {
-	return s.Git == o.Git && s.Head == o.Head && s.DirtyHash == o.DirtyHash
+	return s.Git && o.Git && s.Head == o.Head && s.DirtyHash == o.DirtyHash
 }
 
 func run(dir string, args ...string) (string, error) {
-	cmd := exec.Command("git", args...)
+	// --no-optional-locks: reading state must never rewrite the index.
+	cmd := exec.Command("git", append([]string{"--no-optional-locks"}, args...)...)
 	cmd.Dir = dir
 	var out, errb bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &out, &errb
@@ -113,7 +116,6 @@ func Take(dir string) (Snapshot, error) {
 	}
 	s.Dirty = true
 	files := map[string]string{}
-	var hashable []string
 	toks := strings.Split(strings.TrimRight(st, "\x00"), "\x00")
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
@@ -121,33 +123,14 @@ func Take(dir string) (Snapshot, error) {
 			continue
 		}
 		code, path := t[:2], t[3:]
-		if code[0] == 'R' || code[0] == 'C' {
+		if (code[0] == 'R' || code[0] == 'C') && i+1 < len(toks) {
 			i++ // the following token is the path it was renamed or copied from
+			files[toks[i]] = "origin-of:" + path + ":" + pathState(s.Root, toks[i])
 		}
 		if code == "??" {
 			s.Untracked++
 		}
-		if fi, err := os.Lstat(filepath.Join(s.Root, path)); err != nil {
-			files[path] = "deleted"
-		} else if !fi.Mode().IsRegular() {
-			files[path] = "not-a-file:" + fi.Mode().Type().String()
-		} else {
-			hashable = append(hashable, path)
-		}
-	}
-	if len(hashable) > 0 {
-		cmd := exec.Command("git", "hash-object", "--no-filters", "--stdin-paths")
-		cmd.Dir = s.Root
-		cmd.Stdin = strings.NewReader(strings.Join(hashable, "\n") + "\n")
-		out, err := cmd.Output()
-		hashes := strings.Fields(string(out))
-		for i, p := range hashable {
-			if err == nil && i < len(hashes) {
-				files[p] = hashes[i]
-			} else {
-				files[p] = "unreadable"
-			}
-		}
+		files[path] = pathState(s.Root, path)
 	}
 	paths := make([]string, 0, len(files))
 	for p := range files {
@@ -163,6 +146,60 @@ func Take(dir string) (Snapshot, error) {
 		s.Files = files
 	}
 	return s, nil
+}
+
+// pathState describes the content at one path so that any change to it
+// changes the description. Each path stands alone: one unreadable file does
+// not hide changes to the others.
+func pathState(root, rel string) string {
+	p := filepath.Join(root, rel)
+	fi, err := os.Lstat(p)
+	switch {
+	case err != nil:
+		return "deleted"
+	case fi.Mode()&os.ModeSymlink != 0:
+		target, _ := os.Readlink(p)
+		return "symlink:" + target
+	case fi.IsDir():
+		// An untracked directory is listed whole only when it is another
+		// repository (or a submodule): identify it by its own state.
+		head, _ := run(p, "rev-parse", "--verify", "-q", "HEAD")
+		st, err := run(p, "status", "--porcelain=v1", "-z", "--untracked-files=all")
+		if err != nil {
+			return "dir:unreadable"
+		}
+		sum := sha256.Sum256([]byte(st))
+		return "repo:" + strings.TrimSpace(head) + ":" + hex.EncodeToString(sum[:8])
+	case !fi.Mode().IsRegular():
+		return "special:" + fi.Mode().Type().String()
+	}
+	f, err := os.Open(p)
+	if err != nil {
+		return fmt.Sprintf("unreadable:%d:%d", fi.Size(), fi.ModTime().UnixNano())
+	}
+	defer f.Close()
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return fmt.Sprintf("unreadable:%d:%d", fi.Size(), fi.ModTime().UnixNano())
+	}
+	return hex.EncodeToString(h.Sum(nil))
+}
+
+// TopLevel returns the root of the working tree containing dir, or "" when
+// dir is not inside one. It is cheap: no status is computed.
+func TopLevel(dir string) string {
+	if !Available() {
+		return ""
+	}
+	out, err := run(dir, "rev-parse", "--show-toplevel")
+	if err != nil {
+		return ""
+	}
+	top := strings.TrimSpace(out)
+	if r, err := filepath.EvalSymlinks(top); err == nil {
+		top = r
+	}
+	return top
 }
 
 // Changed lists the paths whose content differs between two snapshots of the

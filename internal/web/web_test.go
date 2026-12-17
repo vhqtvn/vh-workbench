@@ -218,6 +218,17 @@ func TestProxyPrefixKeepsLinksRelative(t *testing.T) {
 	if loc := resp.Header.Get("Location"); !strings.HasPrefix(loc, "/_p/abc123/wb/p/") {
 		t.Fatalf("redirect escaped the prefix: %q", loc)
 	}
+	// A prefix that is not a plain local path is ignored: no open redirect, no foreign base.
+	for _, bad := range []string{"//evil.test", "/a/../..//evil.test", "/x\"y", "https://evil.test"} {
+		resp, body := f.get("/p/"+f.pid+"/w/W1", "X-Forwarded-Prefix", bad)
+		if !strings.Contains(body, `<base href="/">`) {
+			t.Fatalf("prefix %q accepted", bad)
+		}
+		resp, _ = f.post("/p/"+f.pid+"/w/W1/act", url.Values{"token": {f.token()}, "action": {"seen"}}, "X-Forwarded-Prefix", bad)
+		if loc := resp.Header.Get("Location"); !strings.HasPrefix(loc, "/p/") {
+			t.Fatalf("prefix %q produced redirect %q", bad, loc)
+		}
+	}
 	if resp, _ := f.get("/p/p-doesnotexist/w/W1"); resp.StatusCode != 404 {
 		t.Fatalf("unknown project: %d", resp.StatusCode)
 	}

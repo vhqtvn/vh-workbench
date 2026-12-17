@@ -41,6 +41,9 @@ type ExecView struct {
 	store.Execution
 	Outcome       string `json:"outcome"`
 	SourceCurrent bool   `json:"source_unchanged_since"`
+	// SourceTracked is false when the run or the present has no git
+	// snapshot: whether the source changed cannot then be told.
+	SourceTracked bool `json:"source_tracked"`
 	// ChangedSince names the files that differ between the source the
 	// command ran on and the source now; nil with ChangedKnown=false when
 	// that could not be determined.
@@ -248,7 +251,8 @@ func Build(s *workspace.Session, workID string, private bool) (*Overview, error)
 	}
 	for _, e := range execs {
 		ev := ExecView{Execution: e, Outcome: e.Outcome(), SourceCurrent: e.Source.SameSource(o.Source)}
-		if !ev.SourceCurrent {
+		ev.SourceTracked = e.Source.Git && o.Source.Git
+		if !ev.SourceCurrent && ev.SourceTracked {
 			ev.ChangedSince, ev.ChangedKnown = gitx.Changed(s.Workspace.Path, e.Source, o.Source)
 		}
 		if e.OutputSHA != "" {

@@ -34,7 +34,9 @@ func js(v any) string { b, _ := json.Marshal(v); return string(b) }
 // CreateAssignment records the assignment against the objective revision
 // current inside the same transaction, so it cannot be mislabelled by a race.
 func (s *Store) CreateAssignment(a Assignment) (Assignment, error) {
-	if strings.TrimSpace(a.Participant) == "" {
+	// Names are single-line labels; they are printed inline everywhere.
+	a.Participant = strings.Join(strings.Fields(a.Participant), " ")
+	if a.Participant == "" {
 		return a, fmt.Errorf("an assignment needs a participant (--to)")
 	}
 	err := s.tx(func(tx *sql.Tx) error {
@@ -161,7 +163,8 @@ func (s *Store) AddResult(r Result) (out Result, duplicate bool, err error) {
 	}
 	sum := sha256.Sum256([]byte(r.Status + "\n" + r.Body))
 	r.ContentSHA = hex.EncodeToString(sum[:])
-	if r.DeliveryKey == "" {
+	keyless := r.DeliveryKey == ""
+	if keyless {
 		r.DeliveryKey = "content:" + r.ContentSHA[:16]
 	}
 	err = s.tx(func(tx *sql.Tx) error {
@@ -169,7 +172,12 @@ func (s *Store) AddResult(r Result) (out Result, duplicate bool, err error) {
 		if err != nil {
 			return notFound("assignment", r.AssignmentID, err)
 		}
-		prev, err := scanResult(tx.QueryRow(`SELECT `+resultCols+` FROM result r JOIN assignment a ON a.id=r.assignment_id WHERE r.assignment_id=? AND r.delivery_key=?`, r.AssignmentID, r.DeliveryKey))
+		q := `SELECT ` + resultCols + ` FROM result r JOIN assignment a ON a.id=r.assignment_id WHERE r.assignment_id=? AND `
+		prev, err := scanResult(tx.QueryRow(q+`r.delivery_key=?`, r.AssignmentID, r.DeliveryKey))
+		if err == sql.ErrNoRows && keyless {
+			// Without a key, identical content is the same delivery whatever key the first one used.
+			prev, err = scanResult(tx.QueryRow(q+`r.content_sha=? ORDER BY r.created_at LIMIT 1`, r.AssignmentID, r.ContentSHA))
+		}
 		if err == nil {
 			if prev.ContentSHA == r.ContentSHA {
 				out, duplicate = prev, true

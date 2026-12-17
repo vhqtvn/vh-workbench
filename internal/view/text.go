@@ -66,7 +66,7 @@ func Text(o *Overview) string {
 	var est, earlier, claimed, open []string
 	currentRuns := 0
 	for _, e := range o.Executions {
-		if e.State == "finished" && !e.SourceCurrent {
+		if e.State == "finished" && !e.SourceCurrent && e.SourceTracked {
 			line := fmt.Sprintf(" %s%s  %-7s `%s`", mark(e.ID), e.ID, e.Outcome, clip(strings.Join(e.Argv, " "), 50))
 			if e.Criterion != "" {
 				line += "  checks: " + clip(e.Criterion, 60)
@@ -75,12 +75,14 @@ func Text(o *Overview) string {
 			continue
 		}
 		src := "source unchanged since"
-		if !e.SourceCurrent {
+		if !e.SourceTracked {
+			src = "source not tracked (no git): whether it changed since cannot be told"
+		} else if !e.SourceCurrent {
 			src = "SOURCE HAS CHANGED since (was " + e.Source.Short() + ")"
 		}
 		line := fmt.Sprintf(" %s%s  %-7s `%s`", mark(e.ID), e.ID, e.Outcome, clip(strings.Join(e.Argv, " "), 70))
 		if e.Criterion != "" {
-			line += fmt.Sprintf("\n        checks: %s", e.Criterion)
+			line += fmt.Sprintf("\n        checks: %s", clip(e.Criterion, 200))
 		}
 		line += fmt.Sprintf("\n        r%d, by %s, %s; %s", e.IntentRev, e.Actor, when(e.RequestedAt), src)
 		if e.State == "finished" {
@@ -171,7 +173,7 @@ func Text(o *Overview) string {
 			if a.Stale {
 				old = " (earlier objective)"
 			}
-			fmt.Fprintf(&b, " %s%s  -> %s  %s  r%d%s  source %s  %s\n", mark(a.ID), a.ID, a.Participant, a.Purpose, a.IntentRev, old, a.Source.Short(), st)
+			fmt.Fprintf(&b, " %s%s  -> %s  %s  r%d%s  source %s  %s\n", mark(a.ID), a.ID, clip(a.Participant, 60), a.Purpose, a.IntentRev, old, a.Source.Short(), st)
 		}
 	}
 	if len(o.Resources) > 0 {
@@ -181,7 +183,7 @@ func Text(o *Overview) string {
 			if state != "ok" {
 				state = strings.ToUpper(state)
 			}
-			fmt.Fprintf(&b, " %s%s  %-8s %-10s %s  %s\n", mark(r.ID), r.ID, r.Kind, state, r.Ref, r.Label)
+			fmt.Fprintf(&b, " %s%s  %-8s %-10s %s  %s\n", mark(r.ID), r.ID, r.Kind, state, clip(r.Ref, 200), clip(r.Label, 200))
 		}
 	}
 	if len(o.Notes) > 0 {

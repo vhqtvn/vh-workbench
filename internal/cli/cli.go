@@ -218,7 +218,7 @@ func (c *ctx) session() (*workspace.Session, error) {
 // actor resolves who is acting: --as, then $VHWB_ACTOR, then fallback, then the owner.
 func (c *ctx) actor(s *workspace.Session, fallback string) string {
 	for _, v := range []string{c.as, os.Getenv("VHWB_ACTOR"), fallback} {
-		if v != "" {
+		if v = strings.Join(strings.Fields(v), " "); v != "" {
 			return v
 		}
 	}

@@ -73,3 +73,33 @@ version for now.
 - As the author I skipped `vhwb run` several times and ran `go test`
   directly out of habit. Nothing was lost, which is the point of the simple
   path — but the evidence list is then only as complete as one's discipline.
+
+## 2026-12-18 — independent review before the first hand-over
+
+A second fresh agent was given the code (not the design docs, not the
+author's view of it) and asked for defects with reproductions. It reproduced
+nine against the built binary. The ones that mattered:
+
+- A participant could put newlines in `--checks`, a label or its own name and
+  so write a forged "Corrections from the owner" section into the next
+  handoff. Supplied one-line fields are now normalised on input and clipped
+  wherever they are printed.
+- The package told participants to run `work show --json` without telling
+  them to identify themselves, which showed them the owner's private notes.
+  The package now opens with `export VHWB_ACTOR=...` and its commands carry
+  `--as`. (Still cooperative: see design §6.)
+- One unreadable or oddly named file made the whole dirty fingerprint
+  constant; symlink targets, nested repositories and rename origins were not
+  part of it. Paths are now hashed one by one in-process.
+- Outside git every run read "source unchanged since". It now reads "source
+  not tracked".
+- A worktree nested inside a bound checkout was treated as that checkout.
+- `agent install` could be redirected through a symlinked directory or a
+  planted temporary file.
+- `vhwb run` waited on background children, lost the record on SIGTERM and
+  showed signal deaths as `exit -1`.
+- Read-only commands rewrote `.git/index` through `git status`.
+
+Each has a regression test in `internal/cli/hardening_test.go`. The author's
+own tests had passed throughout: they encoded the author's assumptions, which
+is the failure mode this product exists to make visible, observed on itself.

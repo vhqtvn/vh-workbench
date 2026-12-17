@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 //go:embed skill.md
@@ -76,16 +77,43 @@ func Install(root, rel, recorded string, force bool) (before State, sha string, 
 			return before, "", fmt.Errorf("%s has content vhwb did not write (your edits, or another tool's). It was left untouched; compare with `vhwb agent show`, then rerun with --force to replace it", rel)
 		}
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+	// Create the directories one at a time, refusing to pass through anything
+	// that is not a real directory: a symlinked .claude must not carry the
+	// write outside the workspace.
+	dir := root
+	parts := strings.Split(filepath.ToSlash(filepath.Dir(rel)), "/")
+	for _, part := range parts {
+		dir = filepath.Join(dir, part)
+		st, err := os.Lstat(dir)
+		if errors.Is(err, os.ErrNotExist) {
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				return before, "", err
+			}
+			continue
+		}
+		if err != nil || !st.IsDir() {
+			return before, "", fmt.Errorf("%s is not a plain directory (a symlink or a file); nothing was written", dir)
+		}
+	}
+	// A fresh, exclusively created temporary file: a planted name cannot redirect it.
+	tmp, err := os.CreateTemp(dir, ".vhwb-skill-*")
+	if err != nil {
 		return before, "", err
 	}
-	tmp := path + ".vhwb-tmp"
-	if err := os.WriteFile(tmp, []byte(Skill), 0o644); err != nil {
-		return before, "", err
+	_, werr := tmp.WriteString(Skill)
+	cerr := tmp.Close()
+	if werr == nil {
+		werr = cerr
 	}
-	if err := os.Rename(tmp, path); err != nil {
-		os.Remove(tmp)
-		return before, "", err
+	if werr == nil {
+		werr = os.Chmod(tmp.Name(), 0o644)
+	}
+	if werr == nil {
+		werr = os.Rename(tmp.Name(), path)
+	}
+	if werr != nil {
+		os.Remove(tmp.Name())
+		return before, "", werr
 	}
 	return before, hash([]byte(Skill)), nil
 }

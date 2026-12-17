@@ -44,6 +44,8 @@ untrue later (stale, late, superseded, "needs attention") is computed in
 - Private notes never enter a handoff package, at any purpose or budget.
 - Only `vhwb run` creates execution records; an unfinished one is "unknown", not failed.
 - Declaring a project id in `.vhwb/project.yml` binds nothing.
+- Reading state never writes to the repository, including `.git/index` (git runs with `--no-optional-locks`).
+- Text a participant supplies for a one-line field is printed on one line, everywhere.
 - Management pages run no scripts; attached material renders only in a sandboxed frame.
 
 If you change behaviour covered by one of these, change the test in the same

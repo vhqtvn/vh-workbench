@@ -88,7 +88,7 @@ func Build(o *view.Overview, a store.Assignment, opt Options) string {
 		b.WriteString("- The branch name is a label and may move; the commit id above is what this assignment means.\n")
 	}
 	for _, r := range opt.References {
-		fmt.Fprintf(&b, "- Project reference: `%s`\n", r)
+		fmt.Fprintf(&b, "- Project reference: `%s`\n", view.Clip(r, 200))
 	}
 	b.WriteString("\n")
 
@@ -102,6 +102,9 @@ func Build(o *view.Overview, a store.Assignment, opt Options) string {
 		}
 	}
 	show := "vhwb work show " + w.ID + " --json"
+	if !strings.ContainsAny(a.Participant, " \t\n'\"`$\\") {
+		show += " --as " + a.Participant
+	}
 
 	decisions := entries(o.Decisions, 400)
 	candidates := entries(o.Candidates, 400)
@@ -164,7 +167,9 @@ func protocol(a store.Assignment) string {
 	id := a.ID
 	return fmt.Sprintf(`## How to work with the workbench
 
-Run these from the workspace. They need no other setup.
+Run these from the workspace. First identify yourself, so that what you record is attributed to you and you are shown what participants are shown:
+
+    export VHWB_ACTOR=%[2]s
 
 - `+"`vhwb check %[1]s`"+` — has the objective changed since this was prepared? Run it before you report and after any long step.
 - `+"`vhwb run --for %[1]s --checks \"<what a zero exit shows>\" -- <command...>`"+` — run a test or tool so the workbench records the real exit code and output. A result you only describe is a claim; one run this way is evidence.
@@ -176,7 +181,11 @@ Evidence is tied to the exact source it ran on, including uncommitted and untrac
 
 If something you need is missing, report `+"`blocked`"+` and name it instead of guessing. You may question the objective, the decomposition or the approach: record it with `+"`vhwb add proposal`"+`. Changing the objective is the owner's decision, not yours.
 
-`, id)
+`, id, shellQuote(a.Participant))
+}
+
+func shellQuote(s string) string {
+	return "'" + strings.ReplaceAll(view.Clip(s, 80), "'", "'\\''") + "'"
 }
 
 func entries(es []store.Entry, max int) string {
@@ -215,12 +224,15 @@ func executions(o *view.Overview, tails bool, opt Options) string {
 		if !e.SourceCurrent {
 			src = "source has changed since: " + e.Source.Short()
 		}
-		fmt.Fprintf(&b, "- %s: `%s` → %s (%s; under r%d)", e.ID, strings.Join(e.Argv, " "), e.Outcome, src, e.IntentRev)
+		if !e.SourceTracked {
+			src = "source not tracked"
+		}
+		fmt.Fprintf(&b, "- %s: `%s` → %s (%s; under r%d)", e.ID, view.Clip(strings.Join(e.Argv, " "), 300), e.Outcome, src, e.IntentRev)
 		if e.Criterion != "" {
-			fmt.Fprintf(&b, "; meant to check: %s", e.Criterion)
+			fmt.Fprintf(&b, "; meant to check: %s", view.Clip(e.Criterion, 300))
 		}
 		for _, in := range e.Inputs {
-			fmt.Fprintf(&b, "; input %s sha256:%s", in.Path, short(in.SHA256))
+			fmt.Fprintf(&b, "; input %s sha256:%s", view.Clip(in.Path, 200), short(in.SHA256))
 		}
 		fmt.Fprintf(&b, "; output: `vhwb show %s`\n", e.ID)
 		failed := e.ExitCode != nil && *e.ExitCode != 0
@@ -242,9 +254,9 @@ func resources(o *view.Overview) string {
 		}
 		label := ""
 		if r.Label != "" {
-			label = " — " + r.Label
+			label = " — " + view.Clip(r.Label, 200)
 		}
-		fmt.Fprintf(&b, "- %s: %s `%s`%s%s\n", r.ID, r.Kind, r.Ref, label, state)
+		fmt.Fprintf(&b, "- %s: %s `%s`%s%s\n", r.ID, r.Kind, view.Clip(r.Ref, 300), label, state)
 	}
 	return b.String()
 }
@@ -261,7 +273,7 @@ func otherAssignments(o *view.Overview, self string) string {
 		} else if a.Status != "open" {
 			st = a.Status
 		}
-		fmt.Fprintf(&b, "- %s → %s (%s, under r%d): %s\n", a.ID, a.Participant, a.Purpose, a.IntentRev, st)
+		fmt.Fprintf(&b, "- %s → %s (%s, under r%d): %s\n", a.ID, view.Clip(a.Participant, 60), a.Purpose, a.IntentRev, st)
 	}
 	return b.String()
 }

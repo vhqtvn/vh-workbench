@@ -152,7 +152,7 @@ func Resolve(h home.Home, dir string) (*Session, error) {
 		}
 		return nil, err
 	}
-	ws, err := reg.Containing(abs)
+	ws, err := containing(reg, abs)
 	if err != nil {
 		defer reg.Close()
 		if !errors.Is(err, registry.ErrNotFound) {
@@ -172,6 +172,17 @@ func Resolve(h home.Home, dir string) (*Session, error) {
 		return nil, err
 	}
 	return s, nil
+}
+
+// containing finds the workspace dir belongs to. Inside a git working tree
+// that is the tree's own top level and nothing above it: a worktree or
+// separate repository nested in a bound checkout has different source and is
+// not that checkout. Outside git it is the nearest bound ancestor.
+func containing(reg *registry.Registry, dir string) (registry.Workspace, error) {
+	if top := gitx.TopLevel(dir); top != "" {
+		return reg.WorkspaceAt(top)
+	}
+	return reg.Containing(dir)
 }
 
 // OpenProject opens a project by id without a workspace (used by the web
@@ -212,7 +223,7 @@ func Init(h home.Home, dir string, o InitOptions) (*Session, error) {
 		return nil, err
 	}
 	fail := func(err error) (*Session, error) { reg.Close(); return nil, err }
-	if ws, err := reg.Containing(root); err == nil {
+	if ws, err := containing(reg, root); err == nil {
 		return fail(fmt.Errorf("%s is already a workspace of project %s", ws.Path, ws.ProjectID))
 	}
 	if snap.Git {
@@ -292,7 +303,7 @@ func Bind(h home.Home, dir, explicitID string) (*Session, bool, error) {
 		return nil, false, fmt.Errorf("%w: no projects registered in %s yet; run `vhwb init`", ErrUnbound, h.Root)
 	}
 	fail := func(err error) (*Session, bool, error) { reg.Close(); return nil, false, err }
-	if ws, err := reg.Containing(root); err == nil {
+	if ws, err := containing(reg, root); err == nil {
 		if explicitID != "" && explicitID != ws.ProjectID {
 			return fail(fmt.Errorf("%s is already a workspace of project %s", ws.Path, ws.ProjectID))
 		}

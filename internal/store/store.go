@@ -83,7 +83,9 @@ func Create(path, projectID string) (*Store, error) {
 // Open opens an existing project store, migrating older schemas forward.
 // A missing, corrupt or too-new file is reported, never replaced.
 func Open(path string) (*Store, error) {
-	if _, err := os.Stat(path); err != nil {
+	if st, err := os.Stat(path); err == nil && st.Size() == 0 {
+		return nil, fmt.Errorf("%w: %s is empty (truncated or never written). It was left untouched; restore it from a backup", ErrUnusable, path)
+	} else if err != nil {
 		return nil, fmt.Errorf("%w: %s is missing (the project is registered but its state file is gone; restore it from a backup or re-register the project)", ErrUnusable, path)
 	}
 	return open(path)
@@ -111,24 +113,25 @@ func open(path string) (*Store, error) {
 	}
 	for i := v; i < len(names); i++ {
 		b, _ := migrations.ReadFile(names[i])
-		tx, err := db.Begin()
+		// The version is re-read under the write lock: another process may
+		// have applied this migration since we looked.
+		err := s.tx(func(tx *sql.Tx) error {
+			var cur int
+			if err := tx.QueryRow(`PRAGMA user_version`).Scan(&cur); err != nil {
+				return err
+			}
+			if cur > i {
+				return nil
+			}
+			if _, err := tx.Exec(string(b)); err != nil {
+				return fmt.Errorf("migration %s failed: %v", names[i], err)
+			}
+			_, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1))
+			return err
+		})
 		if err != nil {
 			db.Close()
 			return nil, fmt.Errorf("%w: %s: %v", ErrUnusable, path, err)
-		}
-		if _, err := tx.Exec(string(b)); err != nil {
-			tx.Rollback()
-			db.Close()
-			return nil, fmt.Errorf("%w: %s: migration %s failed: %v", ErrUnusable, path, names[i], err)
-		}
-		if _, err := tx.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, i+1)); err != nil {
-			tx.Rollback()
-			db.Close()
-			return nil, err
-		}
-		if err := tx.Commit(); err != nil {
-			db.Close()
-			return nil, err
 		}
 	}
 	return s, nil

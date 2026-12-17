@@ -67,6 +67,9 @@ func (s *Store) RequestExecution(e Execution) (Execution, error) {
 			if err := tx.QueryRow(`SELECT work_id FROM assignment WHERE id=?`, e.AssignmentID).Scan(&w); err != nil {
 				return notFound("assignment", e.AssignmentID, err)
 			}
+			if w != e.WorkID {
+				return fmt.Errorf("assignment %s belongs to %s, not %s", e.AssignmentID, w, e.WorkID)
+			}
 		}
 		if e.ID, err = nextID(tx, "X"); err != nil {
 			return err

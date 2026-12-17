@@ -46,4 +46,5 @@ All in `internal/cli/*_test.go` unless noted.
 | Runtime unavailable | `TestUnavailableToolDoesNotDestroyWork` |
 | Managed files not silently overwritten | `TestAgentInstructionsAreNotSilentlyOverwritten`, `TestProjectFileIsOptInAndNeverOverwritten` |
 | Fresh process resumes | e2e `TestCompleteFlowAcrossProcesses` |
+| Supplied text cannot forge sections; fingerprint covers symlinks, nested repos, renames; nested worktrees; install symlink safety; run signals | `internal/cli/hardening_test.go` |
 | Web: authority and isolation | `internal/web/web_test.go` |

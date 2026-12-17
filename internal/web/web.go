@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"os"
 	"path"
+	"regexp"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -129,6 +130,18 @@ func (s *Server) hostAllowed(host string) bool {
 	return false
 }
 
+var prefixRe = regexp.MustCompile(`^(/[A-Za-z0-9._~-]+)+/?$`)
+
+// basePath is "/" or, behind a prefix-stripping proxy (a VH-Solara view),
+// the prefix it reports. Only a plain local path is accepted, so it can
+// never turn a link or redirect into another site.
+func basePath(r *http.Request) string {
+	if p := r.Header.Get("X-Forwarded-Prefix"); prefixRe.MatchString(p) {
+		return strings.TrimRight(p, "/") + "/"
+	}
+	return "/"
+}
+
 type crumb struct{ Href, Text string }
 
 type page struct {
@@ -137,12 +150,7 @@ type page struct {
 }
 
 func (s *Server) page(r *http.Request, title string, crumbs ...crumb) page {
-	base := "/"
-	// Behind a prefix-stripping proxy (VH-Solara views) links must stay relative to the prefix.
-	if p := r.Header.Get("X-Forwarded-Prefix"); strings.HasPrefix(p, "/") && !strings.ContainsAny(p, "\"<>\\ ") {
-		base = strings.TrimRight(p, "/") + "/"
-	}
-	return page{Base: base, Title: title, Token: s.token, Flash: r.URL.Query().Get("flash"), Crumbs: crumbs}
+	return page{Base: basePath(r), Title: title, Token: s.token, Flash: r.URL.Query().Get("flash"), Crumbs: crumbs}
 }
 
 func (s *Server) render(w http.ResponseWriter, name string, data any) {
@@ -241,10 +249,7 @@ func (s *Server) newWork(w http.ResponseWriter, r *http.Request) {
 
 // redirect answers a POST with a relative redirect, carrying an error as a flash.
 func redirect(w http.ResponseWriter, r *http.Request, to string, err error) {
-	base := "/"
-	if p := r.Header.Get("X-Forwarded-Prefix"); strings.HasPrefix(p, "/") {
-		base = strings.TrimRight(p, "/") + "/"
-	}
+	base := basePath(r)
 	if to == "./" {
 		to = ""
 	}
