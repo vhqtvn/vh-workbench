@@ -49,6 +49,7 @@ cross: ## compile every release target without cgo
 
 check: fmt-check vet test cross ## everything CI gates on, minus the race run
 
+# GoReleaser is fetched with `go run` unless GORELEASER points at a binary.
 release-check: ## validate .goreleaser.yml
 	$(GORELEASER) check
 

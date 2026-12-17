@@ -82,13 +82,19 @@ always send the base they showed.
 
 ### 3. Source identity is a snapshot, not a branch
 
-`gitx.Snapshot` = commit id + branch *label* + a hash over `git status`, the
-tracked diff and the content of untracked files. Assignments, results,
-executions and attachments each store one. When a handoff is made from a
-dirty tree the diff is stored as an artifact (`vhwb show A --patch`).
-Untracked file *content* is fingerprinted but not stored (**choice**: avoids
-swallowing build output; revisit if a handoff is ever unreproducible because
-of it).
+`gitx.Snapshot` = commit id + branch *label* + every uncommitted path
+(modified, deleted, untracked) with a hash of its content. Assignments,
+results, executions and attachments each store one. Two snapshots are the
+same source only if all of that matches, and `gitx.Changed` can name the
+files in which they differ — which is what makes "this evidence is from
+earlier source" something the reader can judge instead of a bare flag (added
+after the first dogfooding run; see `dogfood.md`).
+
+When a handoff is made from a dirty tree the tracked diff is stored as an
+artifact (`vhwb show A --patch`). Untracked file *content* is hashed but not
+stored (**choice**: avoids swallowing build output; revisit if a handoff is
+ever unreproducible because of it). Staleness is per snapshot, not per
+command: vhwb does not know which files a command depended on.
 
 ### 4. The registry is the only authority for "this directory is that project"
 
@@ -186,6 +192,7 @@ manifests, roster/governance, the large `doctor`, self-update (see below).
 
 - **No self-update command.** `install.sh` re-run is the update path. Add `vhwb self-update` once a release exists to test against.
 - **No export/import or backup** of a project's state; copy `projects/<id>/` by hand for now.
-- **No live local-model run.** Continuation packages are tested structurally, not on a real small model.
+- **No live local-model run.** Continuation packages are tested structurally, and one implement handoff was run by a live frontier subagent; none on a real small model.
+- **linux/arm64 and darwin binaries are cross-compiled and packaged but have not been executed** by the author; CI runs the tests on arm64 Linux and macOS once pushed.
 - **Untracked file content is not captured** in dirty handoffs.
 - **One owner identity per home**; no notion of several humans.

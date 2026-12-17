@@ -40,6 +40,7 @@ All in `internal/cli/*_test.go` unless noted.
 | Assignment keeps its original meaning | `TestAssignmentKeepsTheExactPackageAndObjectiveItWasGiven` |
 | Unavailable participant ≠ done | `TestUnavailableParticipantLeavesWorkOpen` |
 | Real tool, attributable output | `TestRunRecordsWhatActuallyHappened` |
+| Evidence from earlier source is separate and names the changed files | `TestEarlierSourceEvidenceIsCompactAndSeparate` |
 | Missing source/artifact visible; tool gone, artifacts readable | `TestMissingSourceAndArtifactAreVisible`, `TestToolDisappearingLeavesArtifactsReadable` |
 | Corrupt / newer / missing store | `TestCorruptAndUnsupportedStateIsReportedAndLeftAlone` |
 | Runtime unavailable | `TestUnavailableToolDoesNotDestroyWork` |
