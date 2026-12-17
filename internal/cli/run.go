@@ -367,7 +367,7 @@ func cmdShow(c *ctx, args []string) error {
 			switch state {
 			case "missing":
 				fmt.Fprintln(w, "\nThe referenced content is no longer there. The reference and its hash are kept.")
-				if r.Kind == "file" && r.Source.Head != "" {
+				if r.Kind == "file" && r.Source.Head != "" && !r.Source.Dirty {
 					fmt.Fprintf(w, "If it was committed, it may be recoverable: git show %s:%s\n", short(r.Source.Head), r.Ref)
 				}
 			case "changed":

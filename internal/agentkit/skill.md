@@ -1,0 +1,73 @@
+---
+name: vhwb
+description: Use in a project tracked with VHWorkbench (the `vhwb` CLI) to find the current objective, get a context package, record evidence and report results. Use when the user mentions vhwb, a work id like W3 or an assignment like A7, or asks you to continue, pick up or hand off tracked work.
+---
+
+# Working with VHWorkbench (`vhwb`)
+
+`vhwb` keeps the owner's work — objectives, their revisions, assignments,
+evidence and results — outside any chat session, so work survives you and you
+can pick up work you did not start. It is a plain CLI; run it from the
+project directory. Add `--json` to any command for machine-readable output.
+
+Nothing here is a ceremony. If the owner asks for a small direct task and the
+workbench is not involved, just do the task.
+
+## Identify yourself
+
+Set this once per shell so what you record is attributed to you and not to the owner:
+
+    export VHWB_ACTOR="agent:<your-runtime-or-model>"
+
+## Find out where things stand
+
+    vhwb status            # project, source revision, open work, who is expected to report
+    vhwb work show W1      # the full current picture of one work item
+
+If `vhwb status` says the directory is not a registered workspace, stop and
+tell the owner; do not run `vhwb init` or `vhwb open` on your own.
+
+## Take up work
+
+- You were given an assignment id (say `A7`): `vhwb show A7 --raw` prints the
+  exact context package prepared for it. Then `vhwb check A7`.
+- You were not: `vhwb handoff W1 --to "$VHWB_ACTOR" --purpose continue` creates
+  an assignment for you and prints its package. Purposes: `implement`, `debug`,
+  `investigate`, `review`, `continue`. Use `--brief "..."` to state the bounded
+  part you are taking.
+
+The package quotes the owner's objective and corrections verbatim. Everything
+else in it is selected, attributed material: earlier reports are claims by
+whoever wrote them, not established facts. Open the sources it points at
+(`vhwb show <id>`, the files, the commits) rather than relying on its wording.
+
+## While you work
+
+    vhwb check A7                      # did the objective change? any new correction?
+    vhwb run --for A7 --checks "what a zero exit shows" -- <command...>
+    vhwb attach --for A7 <path>        # reference a file as material or evidence
+    vhwb add observation --for A7 "what you saw, and under what conditions"
+    vhwb add hypothesis  --for A7 "a possible explanation"
+    vhwb add proposal    --for A7 "a different approach, decomposition or objective"
+    vhwb add candidate   --for A7 "where the current solution is: commit, files, how to try it"
+
+Run tests and tools through `vhwb run` when their outcome matters: the
+workbench records the real exit code, output and source state. Writing "tests
+pass" in a report is a claim; `vhwb run` is evidence.
+
+Run `vhwb check` before you report and after long steps. If the objective
+changed, read the new one. Work done under the old objective is still worth
+reporting, as an answer to the old objective.
+
+You may question anything — the objective, the decomposition, the approach —
+with `vhwb add proposal`. Revising the objective, corrections, decisions and
+reconciliation are the owner's; the CLI will refuse them for you.
+
+## Report
+
+    vhwb report A7 --status done|partial|blocked|failed --file report.md
+
+Say what you did, what you verified and how (cite `X` ids), what you did not
+verify, and what remains uncertain. If you lack information you need, report
+`blocked` and name it; do not guess, and do not report `done` for something
+you could not check. Reporting twice with the same content is harmless.
