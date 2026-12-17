@@ -11,22 +11,8 @@ import (
 	"github.com/vhqtvn/vh-workbench/internal/gitx"
 	"github.com/vhqtvn/vh-workbench/internal/handoff"
 	"github.com/vhqtvn/vh-workbench/internal/store"
-	"github.com/vhqtvn/vh-workbench/internal/view"
 	"github.com/vhqtvn/vh-workbench/internal/workspace"
 )
-
-func outputTail(s *workspace.Session) func(store.Execution, int) string {
-	return func(e store.Execution, n int) string {
-		b, err := s.Artifacts.Read(e.OutputSHA)
-		if err != nil {
-			return ""
-		}
-		if len(b) > n {
-			b = b[len(b)-n:]
-		}
-		return string(b)
-	}
-}
 
 func cmdHandoff(c *ctx, args []string) error {
 	fs := c.flags("handoff")
@@ -58,39 +44,11 @@ func cmdHandoff(c *ctx, args []string) error {
 	if *to == "" {
 		return usageErr("who is this for? pass --to NAME")
 	}
-	snap := s.Snapshot()
-	a := store.Assignment{WorkID: id, Participant: *to, Purpose: *purpose, Brief: *brief, Source: snap, CreatedBy: c.actor(s, "")}
-	if snap.Git && snap.Dirty {
-		// A commit id says nothing about uncommitted work; keep the diff.
-		if patch, err := gitx.Patch(snap.Root); err == nil {
-			if sha, _, err := s.Artifacts.PutBytes(patch); err == nil {
-				a.PatchSHA = sha
-			}
-		}
-	}
-	if a, err = s.Store.CreateAssignment(a); err != nil {
-		return err
-	}
-	o, err := view.Build(s, id, false) // false: private notes never enter a package
+	a, pkg, err := handoff.Create(s, handoff.Request{WorkID: id, To: *to, Purpose: *purpose, Brief: *brief, Budget: *budget, Actor: c.actor(s, "")})
 	if err != nil {
 		return err
 	}
-	if *budget == 0 {
-		*budget = s.Config.HandoffBudget
-	}
-	opt := handoff.Options{Budget: *budget, OutputTail: outputTail(s)}
-	if pf := s.ProjectFile(); pf != nil {
-		opt.References = pf.References
-	}
-	pkg := handoff.Build(o, a, opt)
-	sha, _, err := s.Artifacts.PutBytes([]byte(pkg))
-	if err != nil {
-		return err
-	}
-	if err := s.Store.SetAssignmentPackage(a.ID, sha); err != nil {
-		return err
-	}
-	a.PackageSHA = sha
+	snap := a.Source
 	if *outFile != "" {
 		p := *outFile
 		if !filepath.IsAbs(p) {

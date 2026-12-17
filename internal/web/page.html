@@ -1,0 +1,110 @@
+{{define "head"}}<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<base href="{{.Base}}">
+<title>{{.Title}} — vhwb</title>
+<style>
+:root{color-scheme:light dark;--fg:#1c1c1c;--mut:#666;--bg:#fbfbf9;--card:#fff;--line:#d9d9d4;--acc:#0b5cad;--warn:#9a5b00;--warnbg:#fff4dc;--old:#7a4a00;--ok:#1d6b2f;--bad:#a12020}
+@media (prefers-color-scheme:dark){:root{--fg:#e6e6e3;--mut:#9a9a94;--bg:#161615;--card:#1f1f1d;--line:#3a3a36;--acc:#7db7f0;--warn:#e8b65a;--warnbg:#3a2e12;--old:#e8b65a;--ok:#74c487;--bad:#f08a8a}}
+*{box-sizing:border-box}body{font:15px/1.45 system-ui,sans-serif;color:var(--fg);background:var(--bg);margin:0 auto;max-width:860px;padding:10px 12px 60px}
+a{color:var(--acc)}h1{font-size:1.25rem;margin:.4em 0}h2{font-size:.8rem;letter-spacing:.06em;text-transform:uppercase;color:var(--mut);margin:1.6em 0 .4em;border-bottom:1px solid var(--line);padding-bottom:.2em}
+nav{font-size:.9rem;color:var(--mut)}.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:10px 12px;margin:.5em 0}
+pre,.pre{white-space:pre-wrap;word-break:break-word;font:13px/1.4 ui-monospace,Menlo,monospace;margin:.3em 0}pre.box{background:var(--card);border:1px solid var(--line);border-radius:6px;padding:8px;max-height:70vh;overflow:auto}
+.obj{font-size:1.05rem;white-space:pre-wrap}.mut{color:var(--mut);font-size:.85rem}.id{font:600 .85rem ui-monospace,monospace;text-decoration:none;margin-right:.4em}
+.tag{display:inline-block;font-size:.72rem;border:1px solid var(--line);border-radius:10px;padding:0 .5em;margin-left:.3em;color:var(--mut)}.tag.old{color:var(--old);border-color:var(--old)}.tag.ok{color:var(--ok);border-color:var(--ok)}.tag.bad{color:var(--bad);border-color:var(--bad)}.tag.new{color:var(--acc);border-color:var(--acc)}
+ul.items{list-style:none;padding:0;margin:0}ul.items>li{padding:.45em 0;border-bottom:1px solid var(--line)}ul.items>li:last-child{border:0}
+.attn{background:var(--warnbg);border:1px solid var(--warn);border-radius:8px;padding:8px 12px}.attn li{margin:.3em 0}
+textarea,input[type=text],select{width:100%;font:inherit;padding:6px;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg);margin:.2em 0}
+button{font:inherit;padding:6px 14px;border-radius:6px;border:1px solid var(--acc);background:var(--acc);color:#fff;margin:.3em 0}details{margin:.3em 0}summary{cursor:pointer;color:var(--acc)}
+iframe{width:100%;height:75vh;border:1px solid var(--line);border-radius:6px;background:#fff}.flash{border:1px solid var(--bad);color:var(--bad);border-radius:8px;padding:8px 12px;margin:.6em 0}
+code{font:13px ui-monospace,monospace;background:var(--card);border:1px solid var(--line);border-radius:4px;padding:0 .3em}
+</style></head><body>
+<nav><a href="./">projects</a>{{range .Crumbs}} › <a href="{{.Href}}">{{.Text}}</a>{{end}}</nav>
+{{if .Flash}}<div class="flash">{{.Flash}}</div>{{end}}{{end}}
+
+{{define "index"}}{{template "head" .}}
+<h1>Workbench</h1>
+{{range .Projects}}{{$pid := .ID}}
+<div class="card"><b>{{.Name}}</b> <span class="mut">{{.ID}}</span>
+{{if .Err}}<div class="flash">{{.Err}}</div>{{end}}
+{{range .Workspaces}}<div class="mut">{{.Path}} {{if .Missing}}<span class="tag bad">missing</span>{{end}}</div>{{end}}
+<ul class="items">{{range .Work}}
+<li><a class="id" href="p/{{$pid}}/w/{{.ID}}">{{.ID}}</a> {{.Title}} <span class="tag">{{.Status}}</span>{{if .Attention}}<span class="tag old">{{len .Attention}} may need you</span>{{end}}
+<div class="mut">r{{.Rev}}: {{clip .Objective 160}}</div></li>{{end}}</ul>
+<details><summary>new work</summary><form method="post" action="p/{{.ID}}/new"><input type="hidden" name="token" value="{{$.Token}}">
+<textarea name="text" rows="3" placeholder="A request, an observation, a question, an incomplete idea"></textarea><button>create</button></form></details>
+</div>
+{{else}}<p>No projects registered in <code>{{.Home}}</code>. Run <code>vhwb init</code> in a project directory.</p>{{end}}
+</body></html>{{end}}
+
+{{define "entry"}}<li>{{template "entryInner" .}}</li>{{end}}
+
+{{define "work"}}{{template "head" .}}{{$o := .O}}{{$p := .P}}{{$cur := .O.Intent.Rev}}
+<h1>{{$o.Work.ID}} · {{$o.Work.Title}} <span class="tag">{{$o.Work.Status}}</span></h1>
+<div class="mut">source now: {{$o.Source.Short}}{{if $o.Work.SeenAt}} · last marked seen {{when $o.Work.SeenAt}}, {{len $o.New}} new since{{end}}</div>
+
+<h2>Being pursued — objective r{{$cur}}</h2>
+<div class="card"><div class="obj">{{$o.Intent.Text}}</div><div class="mut">{{$o.Intent.Author}} · {{when $o.Intent.CreatedAt}}</div>
+{{range .HistoryDesc}}<details><summary>r{{.Rev}} replaced r{{.Prev.Rev}}: {{if .Reason}}{{.Reason}}{{else}}(no reason given){{end}}</summary><div class="mut">{{.Author}} · {{when .CreatedAt}} · r{{.Prev.Rev}} was:</div><div class="pre">{{.Prev.Text}}</div></details>{{end}}
+<details><summary>change the objective</summary><form method="post" action="{{$p}}/w/{{$o.Work.ID}}/act"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="action" value="revise"><input type="hidden" name="base" value="{{$cur}}">
+<textarea name="text" rows="4">{{$o.Intent.Text}}</textarea><input type="text" name="reason" placeholder="why (every later participant sees this)"><button>revise from r{{$cur}}</button>
+<div class="mut">Earlier results are kept and stay attributed to the objective they answered.</div></form></details></div>
+
+{{if $o.Corrections}}<h2>Corrections — given verbatim to every participant</h2><ul class="items">{{range $o.Corrections}}{{template "entry" (dict "P" $p "O" $o "E" .)}}{{end}}</ul>{{end}}
+
+{{if $o.Attention}}<h2>May need you</h2><ul class="attn">{{range $o.Attention}}<li>{{.}}</li>{{end}}</ul>{{end}}
+
+<h2>Established — run by the workbench, or decided by you</h2>
+<ul class="items">
+{{range $o.Executions}}{{if eq .State "finished"}}<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a><span class="tag {{if eq .Outcome "exit 0"}}ok{{else}}bad{{end}}">{{.Outcome}}</span>{{if not .SourceCurrent}}<span class="tag old">source changed since</span>{{end}}{{if $o.IsNew .ID}}<span class="tag new">new</span>{{end}}
+<div class="pre">{{join .Argv}}</div><div class="mut">{{if .Criterion}}checks: {{.Criterion}} · {{end}}{{.Actor}} · r{{.IntentRev}} · {{when .RequestedAt}} · {{.Source.Short}}</div></li>{{end}}{{end}}
+{{range $o.Decisions}}<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a><span class="tag">decision</span><span class="mut">{{.Author}} · r{{.IntentRev}}{{if .ReID}} · re {{.ReID}}{{end}}</span><div class="pre">{{.Body}}</div></li>{{end}}
+{{range $o.Outcomes}}<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a><span class="tag">outcome</span><span class="mut">{{.Author}} · r{{.IntentRev}}</span><div class="pre">{{.Body}}</div></li>{{end}}
+</ul>
+
+{{if or $o.Results $o.Observed}}<h2>Claimed — participants' reports, not independently verified</h2><ul class="items">
+{{range $o.Results}}<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a><span class="tag">{{.Status}}</span>{{if .Earlier}}<span class="tag old">answers earlier objective r{{.IntentRev}}</span>{{else}}<span class="tag">answers r{{.IntentRev}}</span>{{end}}{{if .Late}}<span class="tag old">arrived after the change</span>{{end}}{{if .Differs}}<span class="tag old">differs from another report</span>{{end}}{{if eq .SourceRelation "diverged"}}<span class="tag bad">source diverged</span>{{end}}{{if $o.IsNew .ID}}<span class="tag new">new</span>{{end}}
+<div class="mut">{{.Author}} on {{.AssignmentID}} · {{when .CreatedAt}} · {{.Source.Short}}</div>
+<details><summary>{{clip .Body 110}}</summary><div class="pre">{{.Body}}</div></details>
+{{if .Reconciled}}<div class="mut">your reading against r{{.Reconciled.IntentRev}}: <b>{{.Reconciled.Verdict}}</b> {{.Reconciled.Note}}</div>{{else if .Earlier}}
+<form method="post" action="{{$p}}/w/{{$o.Work.ID}}/act"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="action" value="reconcile"><input type="hidden" name="id" value="{{.ID}}">
+<select name="verdict"><option value="">how does this bear on r{{$cur}}?</option><option>applies</option><option>partial</option><option>evidence-only</option><option>obsolete</option></select><input type="text" name="text" placeholder="note"><button>reconcile</button></form>{{end}}</li>{{end}}
+{{range $o.Observed}}{{template "entry" (dict "P" $p "O" $o "E" .)}}{{end}}</ul>{{end}}
+
+{{if or $o.Hypotheses $o.Proposals .Unknown .Awaiting}}<h2>Open and uncertain</h2><ul class="items">
+{{range .Unknown}}<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a><span class="tag old">{{.Outcome}}</span><div class="pre">{{join .Argv}}</div></li>{{end}}
+{{range .Awaiting}}<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a>{{.Participant}} has not reported <span class="mut">· {{.Purpose}} · asked {{when .CreatedAt}} under r{{.IntentRev}}</span>{{if .Stale}}<span class="tag old">earlier objective</span>{{end}}</li>{{end}}
+{{range $o.Hypotheses}}<li><span class="tag">hypothesis</span>{{template "entryInner" (dict "P" $p "O" $o "E" .)}}</li>{{end}}
+{{range $o.Proposals}}<li><span class="tag">proposal</span>{{template "entryInner" (dict "P" $p "O" $o "E" .)}}
+<details><summary>decide</summary><form method="post" action="{{$p}}/w/{{$o.Work.ID}}/act"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="action" value="decision"><input type="hidden" name="id" value="{{.ID}}"><input type="text" name="text" placeholder="your decision on {{.ID}}"><button>record decision</button></form></details></li>{{end}}
+</ul>{{end}}
+
+{{if $o.Candidates}}<h2>Candidates</h2><ul class="items">{{range $o.Candidates}}{{template "entry" (dict "P" $p "O" $o "E" .)}}{{end}}</ul>{{end}}
+
+{{if $o.Resources}}<h2>Material — open it yourself</h2><ul class="items">{{range $o.Resources}}
+<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a>{{.Ref}} <span class="tag {{if eq .State "ok"}}ok{{else if eq .State "missing"}}bad{{else}}old{{end}}">{{.State}}</span><span class="tag">{{.Kind}}</span><div class="mut">{{.Label}}{{if .Label}} · {{end}}{{.AddedBy}} · {{when .CreatedAt}}</div></li>{{end}}</ul>{{end}}
+
+<h2>Assignments</h2><ul class="items">{{range $o.Assignments}}
+<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a>→ {{.Participant}} <span class="tag">{{.Purpose}}</span>{{if .Stale}}<span class="tag old">for earlier objective r{{.IntentRev}}</span>{{else}}<span class="tag">r{{.IntentRev}}</span>{{end}}{{if .Awaiting}}<span class="tag old">awaiting report</span>{{end}}{{if ne .Status "open"}}<span class="tag">{{.Status}}</span>{{end}}
+<div class="mut">{{.Source.Short}} · {{when .CreatedAt}}{{range .Results}} · reported {{.}}{{end}}</div></li>{{end}}</ul>
+<details><summary>prepare a handoff</summary><form method="post" action="{{$p}}/w/{{$o.Work.ID}}/act"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="action" value="handoff">
+<input type="text" name="to" placeholder="who: claude-code, opencode, local:model, …"><select name="purpose"><option>continue</option><option>implement</option><option>debug</option><option>investigate</option><option>review</option></select>
+<textarea name="text" rows="2" placeholder="the bounded part you want from them (optional)"></textarea><button>create assignment</button>
+<div class="mut">investigate and review withhold earlier interpretations. Your notes are never included.</div></form></details>
+
+<h2>What you were thinking — private, never handed off</h2><ul class="items">{{range $o.Notes}}{{template "entry" (dict "P" $p "O" $o "E" .)}}{{end}}</ul>
+<form method="post" action="{{$p}}/w/{{$o.Work.ID}}/act"><input type="hidden" name="token" value="{{.Token}}">
+<textarea name="text" rows="3" placeholder="A thought, an observation, a correction…"></textarea>
+<select name="action"><option value="note">private note (changes nothing)</option><option value="correction">correction (every participant must respect it)</option><option value="observation">observation (shared)</option><option value="decision">decision</option><option value="outcome">outcome (what actually changed)</option></select><button>add</button></form>
+<form method="post" action="{{$p}}/w/{{$o.Work.ID}}/act"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="action" value="seen"><button>mark everything seen</button></form>
+</body></html>{{end}}
+
+{{define "entryInner"}}<a class="id" href="{{.P}}/i/{{.E.ID}}">{{.E.ID}}</a><span class="mut">{{.E.Author}} · r{{.E.IntentRev}} · {{when .E.CreatedAt}}</span>{{if .O.IsNew .E.ID}}<span class="tag new">new</span>{{end}}{{if .E.ReID}}<span class="tag">re {{.E.ReID}}</span>{{end}}<div class="pre">{{.E.Body}}</div>{{end}}
+
+{{define "item"}}{{template "head" .}}
+<h1>{{.ID}} <span class="tag">{{.Kind}}</span></h1>
+{{range .Facts}}<div><span class="mut">{{.K}}</span> {{.V}}</div>{{end}}
+{{if .Note}}<div class="attn">{{.Note}}</div>{{end}}
+{{if .Frame}}<h2>Rendered — isolated, no access to the workbench</h2><iframe sandbox="allow-scripts" src="{{.Frame}}"></iframe>{{end}}
+{{if .HasText}}<h2>{{.TextTitle}}</h2>{{if .Raw}}<div class="mut"><a href="{{.Raw}}">raw</a></div>{{end}}<pre class="box">{{.Text}}</pre>{{end}}
+</body></html>{{end}}

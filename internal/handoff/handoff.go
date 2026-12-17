@@ -11,8 +11,10 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/vhqtvn/vh-workbench/internal/gitx"
 	"github.com/vhqtvn/vh-workbench/internal/store"
 	"github.com/vhqtvn/vh-workbench/internal/view"
+	"github.com/vhqtvn/vh-workbench/internal/workspace"
 )
 
 // Purposes and what each is for. "investigate" and "review" are independent:
@@ -267,4 +269,62 @@ func short(s string) string {
 		return s[:12]
 	}
 	return s
+}
+
+// Request is what the owner (or a participant taking up work) asks for.
+type Request struct {
+	WorkID, To, Purpose, Brief, Actor string
+	Budget                            int
+}
+
+// Create records a new assignment against the current objective and source,
+// renders its package and stores the exact text that was handed over.
+func Create(s *workspace.Session, r Request) (store.Assignment, string, error) {
+	if _, ok := Purposes[r.Purpose]; !ok {
+		return store.Assignment{}, "", fmt.Errorf("unknown purpose %q", r.Purpose)
+	}
+	snap := s.Snapshot()
+	a := store.Assignment{WorkID: r.WorkID, Participant: r.To, Purpose: r.Purpose, Brief: r.Brief, Source: snap, CreatedBy: r.Actor}
+	if snap.Git && snap.Dirty {
+		// A commit id says nothing about uncommitted work; keep the diff.
+		if patch, err := gitx.Patch(snap.Root); err == nil {
+			if sha, _, err := s.Artifacts.PutBytes(patch); err == nil {
+				a.PatchSHA = sha
+			}
+		}
+	}
+	a, err := s.Store.CreateAssignment(a)
+	if err != nil {
+		return a, "", err
+	}
+	o, err := view.Build(s, r.WorkID, false) // false: private notes never enter a package
+	if err != nil {
+		return a, "", err
+	}
+	opt := Options{Budget: r.Budget, OutputTail: func(e store.Execution, n int) string {
+		b, err := s.Artifacts.Read(e.OutputSHA)
+		if err != nil {
+			return ""
+		}
+		if len(b) > n {
+			b = b[len(b)-n:]
+		}
+		return string(b)
+	}}
+	if opt.Budget == 0 {
+		opt.Budget = s.Config.HandoffBudget
+	}
+	if pf := s.ProjectFile(); pf != nil {
+		opt.References = pf.References
+	}
+	pkg := Build(o, a, opt)
+	sha, _, err := s.Artifacts.PutBytes([]byte(pkg))
+	if err != nil {
+		return a, "", err
+	}
+	if err := s.Store.SetAssignmentPackage(a.ID, sha); err != nil {
+		return a, "", err
+	}
+	a.PackageSHA = sha
+	return a, pkg, nil
 }
