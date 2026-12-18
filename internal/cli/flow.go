@@ -53,18 +53,33 @@ func cmdHandoff(c *ctx, args []string) error {
 	if snap.Dirty && a.PatchSHA == "" {
 		fmt.Fprintf(c.errw, "warning: the working tree has uncommitted changes and their diff could not be kept; the package says so\n")
 	}
+	// The assignment exists from here on, whatever happens to the copy on
+	// disk: every outcome below names it and how to get its package again.
+	v := map[string]any{"assignment": a, "package": pkg, "manifest": man}
+	var exportErr error
 	if *outFile != "" {
 		p := *outFile
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(c.cwd(), p)
 		}
-		if err := os.WriteFile(p, []byte(pkg), 0o600); err != nil {
-			return err
+		export := map[string]any{"path": p, "written": false, "retrieve": "vhwb show " + a.ID + " --raw"}
+		if exportErr = os.WriteFile(p, []byte(pkg), 0o600); exportErr != nil {
+			export["error"] = exportErr.Error()
+			c.exit = 1 // as before: the command did not do all it was asked
+		} else {
+			export["written"] = true
 		}
+		v["export"] = export
 	}
-	return c.emit(map[string]any{"assignment": a, "package": pkg, "manifest": man}, func(w io.Writer) {
+	return c.emit(v, func(w io.Writer) {
 		fmt.Fprint(w, pkg)
 		fmt.Fprintf(c.errw, "\n-- %s created for %s (%d bytes, objective r%d, source %s). Reprint: vhwb show %s --raw\n", a.ID, a.Participant, len(pkg), a.IntentRev, snap.Short(), a.ID)
+		if man.Overrun > 0 {
+			fmt.Fprintf(c.errw, "-- over the budget: %d bytes for a budget of %d (%d over); only text that is never cut is in it\n", man.Size, man.Budget, man.Overrun)
+		}
+		if exportErr != nil {
+			fmt.Fprintf(c.errw, "-- %s WAS created, but the package could not be written to %s: %v\n   Write it from the store instead of running handoff again (that would create a second assignment):\n   vhwb show %s --raw > %s\n", a.ID, *outFile, exportErr, a.ID, *outFile)
+		}
 	})
 }
 
@@ -84,6 +99,9 @@ type checkReport struct {
 	Changed        []string          `json:"files_changed_since_handoff"`
 	ChangedKnown   bool              `json:"files_changed_known"`
 	Reported       []string          `json:"reported"`
+	// AssignmentWithdrawn: the owner stopped expecting a report. Nothing
+	// was stopped: no process is signalled by a withdrawal.
+	AssignmentWithdrawn bool `json:"assignment_withdrawn"`
 }
 
 func buildCheck(s *workspace.Session, a store.Assignment) (checkReport, error) {
@@ -145,7 +163,7 @@ func relation(s *workspace.Session, pinned, now gitx.Snapshot) gitx.Relation {
 
 func cmdCheck(c *ctx, args []string) error {
 	fs := c.flags("check")
-	exit := fs.Bool("exit-code", false, "exit 3 when the objective changed or a correction was added, replaced or withdrawn")
+	exit := fs.Bool("exit-code", false, "exit 3 when the objective changed, a correction was added, replaced or withdrawn, or the assignment was withdrawn")
 	pos, _, err := c.parse(args)
 	if err != nil {
 		return err
@@ -165,11 +183,19 @@ func cmdCheck(c *ctx, args []string) error {
 	if err != nil {
 		return err
 	}
-	if *exit && (r.ObjectiveChanged || len(r.NewCorrections) > 0 || len(r.Withdrawn) > 0) {
+	r.AssignmentWithdrawn = a.Status == "withdrawn"
+	if *exit && (r.ObjectiveChanged || len(r.NewCorrections) > 0 || len(r.Withdrawn) > 0 || r.AssignmentWithdrawn) {
 		c.exit = 3
 	}
 	return c.emit(r, func(w io.Writer) {
 		fmt.Fprintf(w, "%s for %s on %s (%s), prepared under objective r%d\n\n", a.ID, a.Participant, a.WorkID, a.Purpose, a.IntentRev)
+		if r.AssignmentWithdrawn {
+			note := ""
+			if a.CloseNote != "" {
+				note = " — " + view.Clip(a.CloseNote, 200)
+			}
+			fmt.Fprintf(w, "THIS ASSIGNMENT WAS WITHDRAWN by the owner%s.\nThe owner has stopped waiting for a report on it. That stops nothing that is running: if you are still working on it, stop, unless the owner tells you otherwise. A report sent anyway is kept, not treated as answering current work.\n\n", note)
+		}
 		if !r.ObjectiveChanged {
 			fmt.Fprintf(w, "OBJECTIVE UNCHANGED (r%d):\n%s\n", r.Current.Rev, indentText(r.Current.Text))
 		} else {

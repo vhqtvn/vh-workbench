@@ -236,12 +236,21 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 			}
 		}
 		m.Optional = b.Len() - mandatory
-		b.WriteString(m.text())
-		m.Size = b.Len()
-		if m.Budget > 0 && m.Size > m.Budget {
-			m.Overrun = m.Size - m.Budget
+		body := b.String()
+		// The manifest states the final size, its own lines included; the
+		// numbers settle after a pass or two (only their digits can move).
+		for pass := 0; pass < 4; pass++ {
+			size := len(body) + len(m.text())
+			over := 0
+			if m.Budget > 0 && size > m.Budget {
+				over = size - m.Budget
+			}
+			if pass > 0 && size == m.Size && over == m.Overrun {
+				break
+			}
+			m.Size, m.Overrun = size, over
 		}
-		return b.String(), m
+		return body + m.text(), m
 	}
 	reserve := 0
 	pkg, m := render(reserve)
@@ -278,6 +287,9 @@ func (m Manifest) text() string {
 	}
 	if m.Budget > 0 && m.Mandatory > m.Budget {
 		fmt.Fprintf(&b, "- The mandatory part alone exceeds the budget by %d bytes. It was not cut: the objective, corrections and instructions are always given in full.\n", m.Mandatory-m.Budget)
+	}
+	if m.Overrun > 0 {
+		fmt.Fprintf(&b, "- With this section the whole package is %d bytes: %d over the budget. Only text that is never cut, and this section, caused it.\n", m.Size, m.Overrun)
 	}
 	if len(m.Omitted)+m.OmittedOther == 0 {
 		b.WriteString("- Nothing was left out to fit the budget.\n")
