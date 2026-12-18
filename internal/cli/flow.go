@@ -50,6 +50,9 @@ func cmdHandoff(c *ctx, args []string) error {
 	if err != nil {
 		return err
 	}
+	if w, err := s.Store.Work(id); err == nil && (w.Status == "parked" || w.Status == "closed") {
+		fmt.Fprintf(c.errw, "warning: %s is %s; the package says so (vhwb work reopen %s to make it current)\n", id, w.Status, id)
+	}
 	snap := a.Source
 	if snap.Dirty && a.PatchSHA == "" {
 		fmt.Fprintf(c.errw, "warning: the working tree has uncommitted changes and their diff could not be kept; the package says so\n")

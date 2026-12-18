@@ -299,3 +299,24 @@ func TestWebItemPagesSayWhatWasRecordedLater(t *testing.T) {
 	e.ok(dir, "run", "--stdin-from", "X7", "--", "cat") // X8
 	mustContain(t, page("X7"), "given to", "X8 on W1 as stdin")
 }
+
+// A handoff on a parked or closed work item is allowed. The package read like
+// any other: nothing said the owner had stopped the item. It now says so, and
+// handoff warns the owner; a package for open work is unchanged.
+func TestAPackageForStoppedWorkSaysSo(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	if _, stderr, _ := e.run(dir, "handoff", "--to", "agent:a"); strings.Contains(stderr, "warning: W1") {
+		t.Fatal("open work")
+	}
+	if strings.Contains(e.ok(dir, "show", "A2", "--raw"), "**The work item") {
+		t.Fatal("a package for open work mentions its status")
+	}
+	e.ok(dir, "work", "park", "W1", "-m", "waiting for the spec")
+	_, stderr, code := e.run(dir, "handoff", "--to", "agent:c") // A3
+	if code != 0 || !strings.Contains(stderr, "W1 is parked") {
+		t.Fatalf("exit %d, stderr %q", code, stderr)
+	}
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	mustContain(t, e.ok(dir, "show", "A3", "--raw"), "**The work item W1 was parked when this package was prepared — waiting for the spec.**", "vhwb check A3")
+}

@@ -89,6 +89,14 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 	fmt.Fprintf(&b, "# Assignment %s — %s (%s)\n\n", a.ID, w.Title, w.ID)
 	fmt.Fprintf(&b, "You are `%s`. Purpose: **%s** — %s.\nProject: %s. Prepared %s by %s.\n\n", a.Participant, a.Purpose, Purposes[a.Purpose], o.ProjectName, a.CreatedAt, a.CreatedBy)
 
+	if w.Status == "parked" || w.Status == "closed" {
+		note := ""
+		if w.CloseNote != "" {
+			note = " — " + view.Clip(w.CloseNote, 200)
+		}
+		fmt.Fprintf(&b, "**The work item %s was %s when this package was prepared%s.** Ask the owner before working on it; `vhwb check %s` says whether that is still so.\n\n", w.ID, w.Status, note, a.ID)
+	}
+
 	fmt.Fprintf(&b, "## Objective (revision r%d — %s, quoted as recorded)\n\n%s\n\n", o.Intent.Rev, RecordedBy(o.Intent.Author, opt.Owner), o.Intent.Text)
 	if len(o.History) > 1 {
 		b.WriteString("The objective has changed before. Earlier wording is history, not instruction:\n\n")
