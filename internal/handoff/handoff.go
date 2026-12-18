@@ -307,6 +307,8 @@ Run these from the workspace. First identify yourself, so that what you record i
 
 Evidence is tied to the exact source it ran on, including uncommitted and untracked files. `+"`vhwb check %[1]s`"+` lists the files that differ from the handoff source; if files you did not touch are changing, someone else is working in the tree — record that as an observation instead of re-running until it looks clean.
 
+Looking for a capability, an earlier run or a document? `+"`vhwb find \"<what you want>\"`"+` (add `+"`--work --for %[1]s`"+` to search the recorded work you may see); `+"`vhwb help <command>`"+` for details.
+
 If something you need is missing, report `+"`blocked`"+` and name it instead of guessing. You may question the objective, the decomposition or the approach: record it with `+"`vhwb add proposal`"+`. Changing the objective is the owner's decision, not yours.
 
 `, id, shellQuote(a.Participant))

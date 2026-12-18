@@ -15,6 +15,7 @@ about a model's competence or the product's value.
 | P4 | **Local takeover.** Frontier session gone; a local participant continues a bounded part and can say what is missing. | `handoff --purpose continue --budget N`, omissions named, `report --status blocked` | `TestContinuationCarriesObjectiveCorrectionsAndHistory` | structure only. Not run on a local model |
 | P5 | **Mid-flight revision.** Objective changes while someone works; their result arrives later. | results pinned to the assignment's revision; `check`; attention item until reconciled | `TestLateResultKeepsItsMeaning`, `TestScriptedAgentFollowsTheSkill` | scripted |
 | P6 | **Independent continuation.** New participant, no transcript. | `handoff --purpose investigate\|review` withholds interpretations; stored package | `TestIndependentHandoffWithholdsNotesAndInterpretation` | scripted for content; live run in `dogfood.md` |
+| P8 | **Discovery.** A participant who knows the problem but not the command finds the capability, its limits and an example, from the installed binary alone. | `guide`, `find`, `help`, `docs`; commands described by intent; docs embedded | `TestRepresentativeTasksFindTheirCapability`, `TestShippedTextNamesOnlyRealCommandsFlagsAndSections`; live run in `dogfood.md` | scripted ranking; one live run |
 | P7 | **Simple path.** A small task needs no ceremony. | every command works on a bare work item; nothing is mandatory; no model calls anywhere | `TestFocusAndSimplePath` | scripted |
 
 ## Consistency properties and their tests
@@ -48,3 +49,8 @@ All in `internal/cli/*_test.go` unless noted.
 | Fresh process resumes | e2e `TestCompleteFlowAcrossProcesses` |
 | Supplied text cannot forge sections; fingerprint covers symlinks, nested repos, renames; nested worktrees; install symlink safety; run signals | `internal/cli/hardening_test.go` |
 | Web: authority and isolation | `internal/web/web_test.go` |
+| Publication: an assignment is visible only with its package, stating its objective; interruption leaves nothing | `internal/handoff/publish_test.go` |
+| Evidence for an old assignment is not read as evidence for the new objective | `TestEvidenceForAnOldAssignmentIsNotReadAsEvidenceForTheNewObjective` |
+| Corrections end only explicitly, history kept | `TestCorrectionsAreReplacedOrWithdrawnExplicitly` |
+| Socket ownership | e2e `TestServeSocketOwnership` |
+| Discovery creates no state; search respects private and independent boundaries | `TestEveryCommandIsDescribedAndHelpCreatesNothing`, `TestSearchRespectsWhoIsAskingAndWhy` |

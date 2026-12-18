@@ -13,6 +13,16 @@ project directory. Add `--json` to any command for machine-readable output.
 Nothing here is a ceremony. If the owner asks for a small direct task and the
 workbench is not involved, just do the task.
 
+## Finding what vhwb can do
+
+Before building your own way to do something with tracked work, ask vhwb;
+retrieve only what you need:
+
+    vhwb guide                       # where you stand, and the next steps
+    vhwb find "what you want to do"  # commands, docs and examples by intent; --work searches recorded work
+    vhwb help <command>              # when to use it, flags, examples
+    vhwb docs <topic>                # design reasons, scenarios, known gaps — shipped in the binary
+
 ## Identify yourself
 
 Set this once per shell so what you record is attributed to you and not to the owner:

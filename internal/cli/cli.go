@@ -32,39 +32,96 @@ type ctx struct {
 	closer []func()
 }
 
+// command is the one description of a command. Usage, help, `vhwb guide
+// --json`, `vhwb find` and the reference checks in tests all read it; flags
+// are not listed here but taken from the command's own flag set.
 type command struct {
 	name    string
 	args    string
 	summary string
 	run     func(c *ctx, args []string) error
+	// about says when to use it, in the words someone with that problem
+	// would use; it is what `vhwb find` matches intent against.
+	about    string
+	examples []string
+	see      []string // related commands, or docs as "docs TOPIC"
+	subs     []string // subcommands, each with its own flags
+	hidden   bool     // an alias, not listed
 }
 
 var commands []command
 
 func init() {
 	commands = []command{
-		{"init", "[dir] [--name N] [--write-project-file]", "register a directory as a new project", cmdInit},
-		{"open", "[dir] [--project ID] [--unbind]", "bind a worktree, clone or moved copy to an existing project", cmdOpen},
-		{"projects", "", "list registered projects and their workspaces", cmdProjects},
-		{"status", "", "where am I: project, source, current work, what is open", cmdStatus},
-		{"work", "create|list|show|focus|seen|park|close|reopen ...", "create and inspect work items", cmdWork},
-		{"note", "[W] TEXT", "keep a private thought (never changes the objective, never handed off)", cmdNote},
-		{"correct", "[W] TEXT | --re N TEXT | --withdraw N REASON", "tell every current and future participant something they must respect; replace or withdraw an earlier correction", cmdCorrect},
-		{"add", "KIND [W] TEXT [--for A] [--re ID]", "record an observation, hypothesis, proposal, decision, candidate or outcome", cmdAdd},
-		{"revise", "[W] TEXT --reason WHY [--base N]", "change the objective (a new revision; history is kept)", cmdRevise},
-		{"handoff", "[W] --to WHO [--purpose P] [--brief TEXT]", "create an assignment and print its context package", cmdHandoff},
-		{"check", "A", "has the objective or source moved since assignment A was prepared?", cmdCheck},
-		{"report", "A --status S [-m TEXT | --file F]", "deliver a result against assignment A (alias: receive)", cmdReport},
-		{"receive", "A --status S [-m TEXT | --file F]", "same as report, for a result brought in from elsewhere", cmdReport},
-		{"reconcile", "R VERDICT [-m NOTE]", "judge how a result bears on the current objective", cmdReconcile},
-		{"withdraw", "A [-m NOTE]", "stop expecting a report on an assignment", cmdWithdraw},
-		{"attach", "[W] PATH|URL [--copy] [--label L] [--for A]", "reference a file, artifact or URL as material", cmdAttach},
-		{"run", "[W] [--for A] [--checks TEXT] [--input PATH] -- CMD...", "run a real command and record what actually happened", cmdRun},
-		{"show", "ID [--raw] [--patch]", "open any item in full: W, A, R, X, F or N", cmdShow},
-		{"serve", "[--addr HOST:PORT | --socket PATH]", "serve the owner's web view from this binary", cmdServe},
-		{"agent", "show | install [--target T]", "instructions that let a coding agent use the workbench", cmdAgent},
-		{"doctor", "", "check the installation and every registered project", cmdDoctor},
-		{"version", "", "print version and build metadata", cmdVersion},
+		{name: "guide", args: "[--json]", summary: "start here: what vhwb is, where you stand, how to find anything else", run: cmdGuide,
+			about:    "Orientation for a participant new to vhwb or to this project, or coming back after a session ran out of context. Shows the current workspace state and the few commands that lead to everything else. --json lists every command, flag, document section and skill for tools.",
+			examples: []string{"vhwb guide", "vhwb guide --json"}, see: []string{"find", "help", "docs"}},
+		{name: "find", args: "WORDS... [--work] [--for A]", summary: "search commands, documentation and (with --work) recorded work by what you want to do", run: cmdFind,
+			about:    "Use when you know the problem but not the command, document or record: describe the goal in your own words. Searches command descriptions, embedded documentation, the agent skill and examples. --work also searches the work items, notes, reports and runs you are allowed to see; private owner notes are only searched for the owner, and an independent assignment (--for A, or your open investigate/review assignment) never searches earlier interpretations. Deterministic word matching; no model.",
+			examples: []string{`vhwb find "continue after the session ran out of context"`, `vhwb find "why is this evidence stale"`, `vhwb find --work "reconnect timeout"`}, see: []string{"guide", "docs", "help"}},
+		{name: "docs", args: "[TOPIC]", summary: "read the documentation shipped in this binary, whole or by section", run: cmdDocs,
+			about:    "Read vhwb's documentation without the source checkout: design decisions and their reasons, scenarios and the tests that check them, the vision and its boundaries, dogfooding notes, the README and the worked example. With no topic, lists documents and sections; a topic is a document name, a document#section, or words from a heading.",
+			examples: []string{"vhwb docs", "vhwb docs design", "vhwb docs design#7-a-handoff-is-a-selection-with-pointers-not-a-summary", "vhwb docs known gaps"}, see: []string{"find", "guide"}},
+		{name: "help", args: "[COMMAND [SUB]]", summary: "how to use one command: when, flags, examples, related", run: cmdHelp,
+			about: "Exact lookup of one command or subcommand: what it is for, its usage and every flag, examples, related commands and the documentation sections that mention it.", examples: []string{"vhwb help handoff", "vhwb help work create"}, see: []string{"find", "guide"}},
+		{name: "init", args: "[dir] [--name N] [--write-project-file]", summary: "register a directory as a new project", run: cmdInit,
+			about:    "The owner starts tracking a project: binds a directory (normally a git repository) to a new project in the user's vhwb home. Writes nothing into the directory unless --write-project-file. An agent should not run it on its own; if a directory is not a workspace, tell the owner.",
+			examples: []string{"vhwb init", "vhwb init --name reader"}, see: []string{"open", "projects", "docs design#4-the-registry-is-the-only-authority-for-this-directory-is-that-project"}},
+		{name: "open", args: "[dir] [--project ID] [--unbind]", summary: "bind a worktree, clone or moved copy to an existing project", run: cmdOpen,
+			about:    "Use when a git worktree, a clone or a moved copy of a project should share its work: binds the directory to an existing project. A worktree of a bound repository is recognised automatically; a clone or moved directory needs --project ID. A project id written in .vhwb/project.yml binds nothing by itself.",
+			examples: []string{"vhwb open", "vhwb open --project p-1a2b3c4d5e"}, see: []string{"init", "projects"}},
+		{name: "projects", args: "", summary: "list registered projects and their workspaces", run: cmdProjects,
+			about: "List every project this vhwb home knows and the directories bound to each.", see: []string{"status", "open"}},
+		{name: "status", args: "", summary: "where am I: project, source, current work, what is open", run: cmdStatus,
+			about:    "First look in a project directory: which project, which commit and uncommitted changes, the focused work item, open assignments and who is expected to report. Says so when the directory is not a registered workspace.",
+			examples: []string{"vhwb status", "vhwb status --json"}, see: []string{"work", "guide"}},
+		{name: "work", args: "create|list|show|focus|seen|park|close|reopen ...", summary: "create and inspect work items", run: cmdWork, subs: []string{"create", "list", "show", "focus", "seen", "park", "close", "reopen"},
+			about:    "A work item holds one objective and everything done toward it. `work show` is the full current picture: objective and its history, corrections in force, evidence (and whether the source changed since), reports and whether they answer an earlier objective, who has not reported, and what may need the owner. `work seen` marks everything as seen; `park` and `close` end active work with a note.",
+			examples: []string{`vhwb work create "Reduce reconnect latency below 200 ms"`, "vhwb work show W1", "vhwb work show --json", `vhwb work close W1 -m "shipped in v2"`}, see: []string{"status", "show", "revise", "docs design#1-append-only-facts-derived-status-hypothesis-load-bearing"}},
+		{name: "note", args: "[W] TEXT", summary: "keep a private thought (never changes the objective, never handed off)", run: cmdNote,
+			about:    "The owner keeps a private thought, doubt or reminder about a work item without instructing anyone: a note never changes the objective, is never put in a handoff package and is not shown to participants (cooperatively hidden by the CLI, not encrypted). To instruct participants use `correct`; to change the goal use `revise`.",
+			examples: []string{`vhwb note "the vendor may slip the deadline; not telling participants yet"`}, see: []string{"correct", "revise"}},
+		{name: "correct", args: "[W] TEXT | --re N TEXT | --withdraw N REASON", summary: "tell every current and future participant something they must respect; replace or withdraw an earlier correction", run: cmdCorrect,
+			about:    "The owner gives an instruction or constraint every participant must follow, without changing the objective. It is carried verbatim in every later package, and participants already working see it in `vhwb check`. A correction stays in force across objective revisions until the owner replaces it (--re N) or withdraws it (--withdraw N, with the reason); the earlier text is kept as history. vhwb never chooses between conflicting corrections.",
+			examples: []string{`vhwb correct "never change the wire protocol; old clients must work"`, `vhwb correct --re N3 "use UTC everywhere"`, `vhwb correct --withdraw N4 "covered by the logging policy now"`}, see: []string{"note", "revise", "check"}},
+		{name: "add", args: "KIND [W] TEXT [--for A] [--re ID]", summary: "record an observation, hypothesis, proposal, decision, candidate or outcome", run: cmdAdd,
+			about:    "Record something as you go, attributed to you: observation (what you saw and under what conditions), hypothesis (a possible explanation), proposal (a different approach, decomposition or objective — the way a participant questions the objective), candidate (where the current solution is and how to try it). decision and outcome carry the owner's authority. Use --for A to tie it to your assignment.",
+			examples: []string{`vhwb add observation --for A7 "timeouts only with the VPN on"`, `vhwb add proposal --for A7 "split this into protocol and UI parts"`, `vhwb add decision --re N9 "yes, split it"`}, see: []string{"report", "run"}},
+		{name: "revise", args: "[W] TEXT --reason WHY [--base N]", summary: "change the objective (a new revision; history is kept)", run: cmdRevise,
+			about:    "The owner changes the objective of a work item. A new revision is appended and the earlier one kept; a second revision from the same base is refused (exit 3) rather than merged. Results delivered later keep the revision their assignment was issued under, and stay flagged until reconciled. Corrections are not ended by a revision.",
+			examples: []string{`vhwb revise --reason "a user trial showed reading position is lost" "Preserve reading position while following new messages"`}, see: []string{"reconcile", "check", "correct"}},
+		{name: "handoff", args: "[W] --to WHO [--purpose P] [--brief TEXT]", summary: "create an assignment and print its context package", run: cmdHandoff,
+			about:    "Give work to a participant — another agent, a local model, a person, or yourself — or pick up work after a session ran out of context or was compacted: creates an assignment pinned to the current objective and source, and prints a bounded context package (objective and corrections verbatim, selected attributed material, the commands to use). Purposes: implement, debug, continue (resume where others left off), and investigate or review for an independent investigation or review: the package withholds previous participants' conclusions — earlier reports, hypotheses and proposals — so the new view is not inherited. --budget bounds the size for small local models; what is left out is named.",
+			examples: []string{`vhwb handoff --to agent:claude --purpose implement --brief "only the parser"`, `vhwb handoff --to "$VHWB_ACTOR" --purpose continue`, `vhwb handoff --to local:qwen --purpose continue --budget 4000`, "vhwb handoff --to agent:b --purpose investigate"}, see: []string{"check", "report", "show", "docs design#7-a-handoff-is-a-selection-with-pointers-not-a-summary"}},
+		{name: "check", args: "A", summary: "has the objective or source moved since assignment A was prepared?", run: cmdCheck,
+			about:    "A participant asks whether their assignment is still current: whether the objective was revised, corrections added, replaced or withdrawn since the package was built, and which files changed since the source it was prepared against. Run it before reporting and after long steps. --exit-code exits 3 when something changed.",
+			examples: []string{"vhwb check A7", "vhwb check A7 --exit-code"}, see: []string{"handoff", "report"}},
+		{name: "report", args: "A --status S [-m TEXT | --file F]", summary: "deliver a result against assignment A (alias: receive)", run: cmdReport,
+			about:    "Deliver your result for an assignment: done, partial, blocked (name what is missing) or failed. It keeps the objective revision of the assignment even if the objective changed meanwhile. Delivering identical content twice is harmless; to correct a report deliver another, both are kept.",
+			examples: []string{`vhwb report A7 --status done -m "fixed; verified by X12"`, `vhwb report A7 --status blocked -m "need the production log format"`, "cat report.md | vhwb report A7 --status partial --file -"}, see: []string{"check", "run", "reconcile"}},
+		{name: "receive", args: "A --status S [-m TEXT | --file F]", summary: "same as report, for a result brought in from elsewhere", run: cmdReport, hidden: true},
+		{name: "reconcile", args: "R VERDICT [-m NOTE]", summary: "judge how a result bears on the current objective", run: cmdReconcile,
+			about: "The owner judges a result that answers an earlier objective against the current one (applies, partial, evidence-only or obsolete), which clears the attention item. Whether a previous result is still relevant after the objective changed is the owner's reading, recorded here.", see: []string{"revise", "work"}},
+		{name: "withdraw", args: "A [-m NOTE]", summary: "stop expecting a report on an assignment", run: cmdWithdraw,
+			about: "Stop waiting for a participant who is gone or no longer needed. A report that still arrives is accepted and kept.", see: []string{"handoff", "status"}},
+		{name: "attach", args: "[W] PATH|URL [--copy] [--label L] [--for A]", summary: "reference a file, artifact or URL as material", run: cmdAttach,
+			about:    "Reference material or evidence — a file, a URL, a generated HTML inspector — with its hash, so later readers can see whether it changed or went missing. --copy keeps a snapshot in the artifact store. HTML is shown in the web view only inside a sandboxed frame.",
+			examples: []string{`vhwb attach --for A7 --label "trace of the failure" trace.log`, "vhwb attach --copy inspector.html"}, see: []string{"show", "serve"}},
+		{name: "run", args: "[W] [--for A] [--checks TEXT] [--input PATH] -- CMD...", summary: "run a real command and record what actually happened", run: cmdRun,
+			about:    "Run a test, tool or experiment so the workbench records the real exit code, the captured output and the exact source state (commit and uncommitted files) — evidence rather than a claim. --checks says what a zero exit is meant to show; --for ties it to your assignment and the objective it was issued under. If vhwb dies mid-run the outcome stays unknown, never failed. Later views say when the source has changed since a run (stale evidence) and which files differ.",
+			examples: []string{`vhwb run --for A7 --checks "reconnect test passes" -- go test ./reconnect/`, `vhwb run --input case.txt -- ./reader -at 40 case.txt`}, see: []string{"show", "report", "docs design#3-source-identity-is-a-snapshot-not-a-branch"}},
+		{name: "show", args: "ID [--raw] [--patch]", summary: "open any item in full: W, A, R, X, F or N", run: cmdShow,
+			about:    "Open any record by id: a work item, an assignment's exact stored package (--raw) or its uncommitted-changes patch (--patch), a report's full text, a run's command and original captured output, a file reference, or an entry. Use it to go from a summary line or a package back to the authoritative record.",
+			examples: []string{"vhwb show A7 --raw", "vhwb show X12", "vhwb show R9", "vhwb show A7 --patch"}, see: []string{"work", "find"}},
+		{name: "serve", args: "[--addr HOST:PORT | --socket PATH]", summary: "serve the owner's web view from this binary", run: cmdServe,
+			about:    "The owner's web view of the same state, served by this binary: work items, evidence, reports, attention, and attached HTML inspectors in a sandboxed frame. Loopback only by default, no login; --socket for a reverse proxy. Nothing depends on it running.",
+			examples: []string{"vhwb serve", "vhwb serve --socket /tmp/vhwb.sock"}, see: []string{"docs design#9-the-web-view-runs-no-scripts-and-isolates-generated-content"}},
+		{name: "agent", args: "show | install [--target T]", summary: "instructions that let a coding agent use the workbench", run: cmdAgent, subs: []string{"show", "install"},
+			about:    "Print the compact skill an agent needs to work with vhwb, or (owner) install it for Claude Code or OpenCode in the project. An installed file that was edited is never overwritten without --force.",
+			examples: []string{"vhwb agent show", "vhwb agent install --target claude"}, see: []string{"guide"}},
+		{name: "doctor", args: "", summary: "check the installation and every registered project", run: cmdDoctor,
+			about: "Troubleshooting: checks the binary, git, the vhwb home, the registry and every project's state store, and reports missing workspaces, unreadable or newer stores and unfinished runs. Changes nothing.", see: []string{"status", "version"}},
+		{name: "version", args: "", summary: "print version and build metadata", run: cmdVersion},
 	}
 }
 
@@ -102,9 +159,30 @@ func exitCode(err error) int {
 
 // Run executes one vhwb invocation and returns its exit status.
 func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
-	if len(args) == 0 || args[0] == "help" || args[0] == "-h" || args[0] == "--help" {
+	if len(args) == 0 || args[0] == "-h" || args[0] == "--help" {
 		usage(stdout)
 		return 0
+	}
+	// `vhwb CMD help`, and -h or --help anywhere before "--", are `vhwb help CMD [SUB]`.
+	if cmd, ok := lookup(args[0]); ok {
+		asked := len(args) >= 2 && args[1] == "help"
+		for _, a := range args[1:] {
+			if a == "--" {
+				break
+			}
+			asked = asked || a == "-h" || a == "--help"
+		}
+		if asked {
+			h := []string{"help", cmd.name}
+			if len(args) >= 2 {
+				for _, sub := range cmd.subs {
+					if sub == args[1] {
+						h = append(h, sub)
+					}
+				}
+			}
+			args = h
+		}
 	}
 	if args[0] == "--version" {
 		args[0] = "version"
@@ -137,19 +215,20 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return c.exit
 	}
-	fmt.Fprintf(stderr, "vhwb: unknown command %q (try `vhwb help`)\n", args[0])
-	return 2
+	err := unknown(&ctx{}, args[0])
+	fmt.Fprintln(stderr, "vhwb:", err)
+	return exitCode(err)
 }
 
 func usage(w io.Writer) {
 	fmt.Fprint(w, "vhwb — a personal workbench for work done by you and by AI\n\nusage: vhwb <command> [flags]\n\n")
 	for _, c := range commands {
-		if c.name == "receive" {
+		if c.hidden {
 			continue
 		}
 		fmt.Fprintf(w, "  %-10s %s\n", c.name, c.summary)
 	}
-	fmt.Fprint(w, "\nEvery command accepts --json, -C DIR and --as ACTOR. `vhwb <command> -h` shows its flags.\nState lives in $VHWB_HOME (default ~/.vhwb); a project repository is not modified unless you ask.\n")
+	fmt.Fprint(w, "\nNew here, or looking for something? `vhwb guide`, then `vhwb find \"what you want to do\"`.\nEvery command accepts --json, -C DIR and --as ACTOR. `vhwb help <command>` shows when to use it, its flags and examples.\nState lives in $VHWB_HOME (default ~/.vhwb); a project repository is not modified unless you ask.\n")
 }
 
 // flags creates the flag set for a command with the flags every command has.

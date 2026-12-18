@@ -76,13 +76,15 @@ captured output, the exact package an agent was given, the file.
 
 ## Commands
 
-    init, open, projects, status, doctor, version
-    work create | list | show | focus | seen | park | close | reopen
-    note, correct, add observation|hypothesis|proposal|decision|candidate|outcome
-    revise, handoff, check, report (alias receive), reconcile, withdraw
-    run, attach, show, serve, agent show | install
+The binary describes itself; nothing here needs the source checkout:
 
-All accept `--json`, `-C DIR` and `--as ACTOR`; `vhwb <command> -h` lists flags.
+    vhwb guide                  where you stand and how to find anything else
+    vhwb find "what you want"   commands, documentation and examples by intent (--work: recorded work)
+    vhwb help COMMAND           when to use it, every flag, examples, related docs
+    vhwb docs [TOPIC]           this README and docs/, shipped inside the binary
+    vhwb guide --json           all of it, machine-readable
+
+All commands accept `--json`, `-C DIR` and `--as ACTOR`.
 Exit status: 0 ok, 1 failure, 2 usage, 3 conflict (nothing written), 4 not a
 registered workspace; `vhwb run` exits with the command's own status.
 

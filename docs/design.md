@@ -181,6 +181,38 @@ project's `.vh-solara/project.jsonc`. `vhwb serve --socket` and
 `X-Forwarded-Prefix` handling are in place for that; see the README. Not
 verified inside a running Solara.
 
+### 11. Every capability and piece of knowledge has a way to be found (requirement)
+
+Agents first, people second. A participant often knows what it wants and
+not what vhwb calls it, and an agent that cannot find a capability builds
+its own. So discovery is part of each feature, not a list kept elsewhere:
+
+- **One source per fact.** The command table (`internal/cli/cli.go`) holds
+  each command's summary, when to use it (in the words of someone with that
+  problem), examples and related items; flags come from the command's own
+  flag set; documents are embedded as they are (`docs.go`). Help, `vhwb guide
+  --json`, `vhwb find` and the reference tests all read those.
+- **Progressive disclosure.** The skill and every package carry only the way
+  in — `vhwb guide`, `vhwb find "<what you want>"`, `vhwb help`, `vhwb docs` —
+  never the whole manual. The installed binary needs no source checkout.
+- **Deterministic and rebuilt on every call.** Plain term weighting over the
+  sources (`internal/discover`); no model, embedding or stored index, so it
+  works offline and cannot drift.
+- **Boundaries hold in search too.** `find --work` searches what the caller
+  may see: private notes only for the owner, and no earlier interpretations
+  for an independent participant (with `--for A`, or automatically for an
+  open investigate/review assignment). This is the same cooperative filtering
+  as the rest of the CLI (decision 6), not isolation. Discovery never runs
+  project code.
+- **Measured by tasks.** Tests check that representative tasks, worded
+  without command names, find their capability; that shipped text names only
+  real commands, flags and sections; and that discovery creates no state.
+  Adding a capability means adding its words and, when it answers a new kind
+  of question, a task.
+
+*Revisit if* tasks stop being found by word matching — first by improving the
+descriptions, then by more structure, before anything model-based.
+
 ## Reused from vh-agent-harness
 
 - `install.sh` (adapted: user bin dir by default, checksum mandatory).
