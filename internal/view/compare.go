@@ -163,7 +163,7 @@ func CompareRuns(a, b RunSide, changed []string, changedKnown bool, budget int) 
 			items = append(items, Item{e.ID, fmt.Sprintf("%s by %s: %s", e.Kind, e.Author, clip(e.Body, 160))})
 		}
 		for _, x := range s.Rejudged {
-			items = append(items, Item{x.ID, fmt.Sprintf("re-read its output on %s: `%s` → %s; checks: %s", x.WorkID, ClipLine(QuoteArgv(x.Argv), 80), x.Outcome(), orNone(x.Criterion))})
+			items = append(items, Item{x.ID, fmt.Sprintf("re-read its output on %s: `%s` → %s; checks: %s", x.WorkID, ClipLine(QuoteArgv(x.Argv), 80), x.Outcome(), LineSafe(orNone(x.Criterion)))})
 		}
 		c.Judgments[s.Exec.ID] = append([]Item{}, items...)
 	}

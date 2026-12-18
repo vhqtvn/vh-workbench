@@ -47,6 +47,14 @@ func (c *ctx) target(s *workspace.Session, forA string, pos []string) (workID, a
 		if err != nil {
 			return "", "", "", nil, err
 		}
+		// A work id given as well must be the assignment's: two names for
+		// two work items is a contradiction, not a choice to make silently.
+		if len(pos) > 0 && isID(pos[0], "W") {
+			if w := store.NormID(pos[0]); w != a.WorkID {
+				return "", "", "", nil, usageErr("%s and --for %s (on %s) name different work items; nothing was recorded. Give one of them", w, a.ID, a.WorkID)
+			}
+			pos = pos[1:]
+		}
 		return a.WorkID, a.ID, a.Participant, pos, nil
 	}
 	workID, rest, err = c.recordWork(s, pos, "recorded")
@@ -93,6 +101,10 @@ func (c *ctx) runTarget(s *workspace.Session, forA string, pos []string, src sto
 	}
 	return src.WorkID, "", "", nil
 }
+
+// verbatim keeps text as written (inner spacing included), dropping only
+// surrounding whitespace; displays escape line breaks (view.LineSafe).
+func verbatim(s string) string { return strings.TrimSpace(s) }
 
 // relTo expresses p relative to the workspace when it is inside it.
 func relTo(root, p string) string {
@@ -236,6 +248,13 @@ func cmdRun(c *ctx, args []string) error {
 	if len(argv) == 0 {
 		return usageErr("usage: vhwb run [W] [--for A] [--checks TEXT] [--input PATH] [--stdin-from X [--partial]] -- COMMAND [ARGS...]")
 	}
+	// At most one work id comes before "--"; anything else there was meant
+	// for something and would otherwise be dropped silently.
+	for i, p := range pos {
+		if i > 0 || !isID(p, "W") {
+			return usageErr("unexpected %q before --: run takes at most one work id (W...) before the command; nothing was run", p)
+		}
+	}
 	s, err := c.session()
 	if err != nil {
 		return err
@@ -260,7 +279,7 @@ func cmdRun(c *ctx, args []string) error {
 	if err != nil {
 		return err
 	}
-	e := store.Execution{WorkID: workID, AssignmentID: assignID, Argv: argv, Cwd: c.cwd(), Criterion: strings.Join(strings.Fields(*checks), " "), Source: s.Snapshot(), Actor: c.actor(s, fallback), Private: *private}
+	e := store.Execution{WorkID: workID, AssignmentID: assignID, Argv: argv, Cwd: c.cwd(), Criterion: verbatim(*checks), Source: s.Snapshot(), Actor: c.actor(s, fallback), Private: *private}
 	if *private {
 		if err := c.ownerOnly(s, "A private try", "Your runs are evidence for your assignment; run without --private."); err != nil {
 			return err
@@ -723,13 +742,13 @@ func showItem(c *ctx, args []string) error {
 				fmt.Fprintf(w, "  private   your try: not handed to anyone (vhwb share %s)\n", e.ID)
 			}
 			if e.Criterion != "" {
-				fmt.Fprintf(w, "  checks    %s\n", e.Criterion)
+				fmt.Fprintf(w, "  checks    %s\n", view.LineSafe(e.Criterion))
 			}
 			for _, in := range e.Inputs {
 				fmt.Fprintf(w, "  input     %s\n", view.InputLabel(in))
 			}
 			for _, x := range readers {
-				fmt.Fprintf(w, "  read by   %s on %s: %s; checks: %s\n", x.ID, x.WorkID, x.Outcome(), view.Clip(orDash(x.Criterion), 120))
+				fmt.Fprintf(w, "  read by   %s on %s: %s; checks: %s\n", x.ID, x.WorkID, x.Outcome(), view.ClipLine(orDash(x.Criterion), 120))
 			}
 			switch {
 			case outErr != nil:

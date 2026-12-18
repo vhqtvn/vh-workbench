@@ -382,7 +382,7 @@ func executions(o *view.Overview, tails, ind bool, opt Options) []item {
 		}
 		fmt.Fprintf(&b, "- %s: `%s` → %s (%s; %s)", e.ID, view.ClipLine(view.QuoteArgv(e.Argv), 300), e.Outcome, src, e.Attribution)
 		if e.Criterion != "" {
-			fmt.Fprintf(&b, "; meant to check: %s", view.Clip(e.Criterion, 300))
+			fmt.Fprintf(&b, "; meant to check: %s", view.ClipLine(e.Criterion, 300))
 		}
 		for _, in := range e.Inputs {
 			fmt.Fprintf(&b, "; input %s", view.Clip(view.InputLabel(in), 300))

@@ -89,7 +89,7 @@ func Text(o *Overview) string {
 		if e.State == "finished" && !e.SourceCurrent && e.SourceTracked {
 			line := fmt.Sprintf(" %s%s  %-7s `%s`", mark(e.ID), e.ID, e.Outcome, ClipLine(QuoteArgv(e.Argv), 50))
 			if e.Criterion != "" {
-				line += "  meant to check: " + clip(e.Criterion, 60)
+				line += "  meant to check: " + ClipLine(e.Criterion, 60)
 			}
 			line += fmt.Sprintf("  (%s, was %s)\n        changed since: %s", e.Attribution, e.Source.Short(), Paths(e.ChangedSince, e.ChangedKnown, 4))
 			if e.Earlier {
@@ -106,7 +106,7 @@ func Text(o *Overview) string {
 		}
 		line := fmt.Sprintf(" %s%s  %-7s `%s`", mark(e.ID), e.ID, e.Outcome, ClipLine(QuoteArgv(e.Argv), 70))
 		if e.Criterion != "" {
-			line += fmt.Sprintf("\n        meant to check: %s", clip(e.Criterion, 200))
+			line += fmt.Sprintf("\n        meant to check: %s", ClipLine(e.Criterion, 200))
 		}
 		line += fmt.Sprintf("\n        %s, by %s, %s; %s", e.Attribution, e.Actor, when(e.RequestedAt), src)
 		if e.Earlier {
@@ -226,7 +226,7 @@ func Text(o *Overview) string {
 		for _, e := range o.Tries {
 			fmt.Fprintf(&b, " %s%s  %-7s `%s`  %s, %s\n", mark(e.ID), e.ID, e.Outcome, ClipLine(QuoteArgv(e.Argv), 70), e.Attribution, when(e.RequestedAt))
 			if e.Criterion != "" {
-				fmt.Fprintf(&b, "        meant to check: %s\n", clip(e.Criterion, 200))
+				fmt.Fprintf(&b, "        meant to check: %s\n", ClipLine(e.Criterion, 200))
 			}
 			if n := runNotes(e); n != "" {
 				b.WriteString(strings.TrimPrefix(n, "\n") + "\n")
