@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -98,12 +99,13 @@ func cmdRun(c *ctx, args []string) error {
 	var inputs multiFlag
 	fs.Var(&inputs, "input", "a file this run is about; its hash is recorded (repeatable)")
 	quiet := fs.Bool("quiet", false, "do not echo the command's output")
+	stdinFrom := fs.String("stdin-from", "", "feed the stored output of run X to the command (judge old output under a new criterion; nothing is re-run)")
 	pos, argv, err := c.parse(args)
 	if err != nil {
 		return err
 	}
 	if len(argv) == 0 {
-		return usageErr("usage: vhwb run [W] [--for A] [--checks TEXT] [--input PATH] -- COMMAND [ARGS...]")
+		return usageErr("usage: vhwb run [W] [--for A] [--checks TEXT] [--input PATH] [--stdin-from X] -- COMMAND [ARGS...]")
 	}
 	s, err := c.session()
 	if err != nil {
@@ -123,6 +125,31 @@ func cmdRun(c *ctx, args []string) error {
 		}
 		e.Inputs = append(e.Inputs, store.Input{Path: relTo(s.Workspace.Path, p), SHA256: sha, Size: size})
 	}
+	var stdin io.Reader = c.stdin
+	if *stdinFrom != "" {
+		if !isID(*stdinFrom, "X") {
+			return usageErr("--stdin-from takes a run id, e.g. X9")
+		}
+		src, err := s.Store.Execution(store.NormID(*stdinFrom))
+		if err != nil {
+			return err
+		}
+		if err := c.mayRead(s, src); err != nil {
+			return err
+		}
+		if src.State != "finished" || src.OutputSHA == "" {
+			return fmt.Errorf("%s has no stored output (%s); nothing was run", src.ID, src.Outcome())
+		}
+		b, err := s.Artifacts.Read(src.OutputSHA)
+		if err != nil {
+			return fmt.Errorf("%s: its stored output cannot be used: %w; nothing was run", src.ID, err)
+		}
+		if src.OutputSize > maxCapture {
+			fmt.Fprintf(c.errw, "vhwb: note: %s's output was truncated when captured; the command reads only the kept part\n", src.ID)
+		}
+		stdin = bytes.NewReader(b)
+		e.Inputs = append(e.Inputs, store.Input{Path: storedInput(src.ID), SHA256: src.OutputSHA, Size: int64(len(b))})
+	}
 	// Step 1: the request is durable before anything runs.
 	if e, err = s.Store.RequestExecution(e); err != nil {
 		return err
@@ -139,7 +166,7 @@ func cmdRun(c *ctx, args []string) error {
 	}
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = c.cwd()
-	cmd.Stdin = c.stdin
+	cmd.Stdin = stdin
 	cmd.Stdout = io.MultiWriter(capw, echoOut)
 	cmd.Stderr = io.MultiWriter(capw, echoErr)
 	cmd.Env = append(os.Environ(), "VHWB_EXECUTION="+e.ID, "VHWB_WORK="+workID)

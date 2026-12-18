@@ -221,6 +221,7 @@ func TestRepresentativeTasksFindTheirCapability(t *testing.T) {
 		{"is a previous result still relevant after the owner changed the objective", "reconcile", 2},
 		{"independent investigation without inheriting a previous reviewer's conclusions", "handoff", 3},
 		{"replace an earlier correction", "correct", 1},
+		{"what is different between two test runs", "compare", 2},
 		{"what are the known limitations", "design#known-gaps", 3},
 		{"open the web view through a reverse proxy socket", "serve", 1},
 		{"troubleshoot a broken installation", "doctor", 2},
