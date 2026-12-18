@@ -295,6 +295,16 @@ func (s *Store) Reconcile(resultID, verdict, note, actor string) (Reconciliation
 	return rc, err
 }
 
+// Reconciliation is one owner's reading, by its id.
+func (s *Store) Reconciliation(id string) (Reconciliation, error) {
+	var c Reconciliation
+	err := s.q.QueryRow(`SELECT id,result_id,intent_rev,verdict,note,author,created_at FROM reconciliation WHERE id=?`, id).Scan(&c.ID, &c.ResultID, &c.IntentRev, &c.Verdict, &c.Note, &c.Author, &c.CreatedAt)
+	if err != nil {
+		return Reconciliation{}, notFound("reading", id, err)
+	}
+	return c, nil
+}
+
 func (s *Store) Reconciliations(workID string) ([]Reconciliation, error) {
 	rows, err := s.q.Query(`SELECT c.id,c.result_id,c.intent_rev,c.verdict,c.note,c.author,c.created_at FROM reconciliation c JOIN result r ON r.id=c.result_id WHERE r.work_id=? ORDER BY CAST(substr(c.id,2) AS INTEGER)`, workID)
 	if err != nil {

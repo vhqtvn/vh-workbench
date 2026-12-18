@@ -169,3 +169,53 @@ func TestCheckSaysTheWorkItemWasClosed(t *testing.T) {
 		t.Fatalf("reopened work still reported as stopped:\n%s", out)
 	}
 }
+
+// A package lists R3 with "owner's reading against r1: obsolete" and points
+// to `vhwb show R3` for the full text; show R3 printed the report alone, as
+// if nobody had judged it. The owner's readings now go with the result,
+// each with the objective revision it was made against.
+func TestShowResultCarriesTheOwnersReading(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	e.ok(dir, "handoff", "--to", "agent:c") // A2
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	e.ok(dir, "report", "A2", "--status", "done", "-m", "done it") // R3
+	t.Setenv("VHWB_ACTOR", "")
+	mustContain(t, e.ok(dir, "show", "R3"), "owner's reading: none recorded", "done it")
+	e.ok(dir, "reconcile", "R3", "obsolete", "-m", "answers r1 only") // C4
+	mustContain(t, e.ok(dir, "show", "R3"), "owner's reading C4 against r1 (the current objective): obsolete — answers r1 only", "done it")
+	e.ok(dir, "revise", "--base", "1", "--reason", "wider", "o and p")
+	e.ok(dir, "reconcile", "R3", "evidence-only") // C5
+	out := e.ok(dir, "show", "R3")
+	mustContain(t, out, "owner's reading C4 against r1 (an earlier objective; it is now r2): obsolete", "owner's reading C5 against r2 (the current objective): evidence-only")
+	v := e.js(dir, "show", "R3")
+	if str(v, "id") != "R3" || str(v, "body") != "done it" || str(v, "reconciliations", 1, "verdict") != "evidence-only" {
+		t.Fatalf("json: %v", v)
+	}
+	// The participant sees the same.
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	mustContain(t, e.ok(dir, "show", "R3"), "owner's reading C5 against r2")
+}
+
+// reconcile prints "C4  R3 judged ..."; `show C4` was refused as a usage
+// error. It now shows the result with its readings.
+func TestShowAReadingShowsTheResultItJudges(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	e.ok(dir, "handoff", "--to", "agent:c") // A2
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	e.ok(dir, "report", "A2", "--status", "done", "-m", "done it") // R3
+	t.Setenv("VHWB_ACTOR", "")
+	mustContain(t, e.ok(dir, "reconcile", "R3", "partial", "-m", "half"), "C4")
+	mustContain(t, e.ok(dir, "show", "C4"), "R3  [done]", "owner's reading C4 against r1 (the current objective): partial — half", "done it")
+	if str(e.js(dir, "show", "c4"), "reconciliations", 0, "id") != "C4" {
+		t.Fatal("json of show C4")
+	}
+	if out := e.ok(dir, "show", "--raw", "C4"); strings.TrimSpace(out) != "done it" {
+		t.Fatalf("--raw: %q", out)
+	}
+	_, stderr, code := e.run(dir, "show", "C3")
+	if code == 0 || !strings.Contains(stderr, "belongs to R3") {
+		t.Fatalf("C3: exit %d %s", code, stderr)
+	}
+}
