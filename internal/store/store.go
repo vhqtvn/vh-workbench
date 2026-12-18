@@ -283,3 +283,41 @@ func notFound(what, id string, err error) error {
 	}
 	return err
 }
+
+// Recorded is a commit a record of this project was made at.
+type Recorded struct {
+	ID   string `json:"id"`
+	Head string `json:"head"`
+	At   string `json:"at"`
+}
+
+// RecordedHeads lists, newest first, the commits that records made from
+// the checkout at root since a time were made at: assignments, runs,
+// reports and material. At most limit distinct commits.
+func (s *Store) RecordedHeads(root, since string, limit int) ([]Recorded, error) {
+	rows, err := s.q.Query(`
+SELECT id, head, at FROM (
+  SELECT id, json_extract(source,'$.head') AS head, json_extract(source,'$.root') AS root, created_at AS at FROM assignment
+  UNION ALL SELECT id, json_extract(source,'$.head'), json_extract(source,'$.root'), requested_at FROM execution
+  UNION ALL SELECT id, json_extract(source,'$.head'), json_extract(source,'$.root'), created_at FROM result
+  UNION ALL SELECT id, json_extract(source,'$.head'), json_extract(source,'$.root'), created_at FROM resource
+) WHERE root = ? AND at >= ? AND head IS NOT NULL AND head != ''
+ORDER BY at DESC`, root, since)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Recorded
+	seen := map[string]bool{}
+	for rows.Next() && len(out) < limit {
+		var r Recorded
+		if err := rows.Scan(&r.ID, &r.Head, &r.At); err != nil {
+			return nil, err
+		}
+		if !seen[r.Head] {
+			seen[r.Head] = true
+			out = append(out, r)
+		}
+	}
+	return out, rows.Err()
+}

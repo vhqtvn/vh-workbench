@@ -188,9 +188,13 @@ func status(c *ctx, s *workspace.Session) error {
 	if err != nil {
 		return err
 	}
-	v := map[string]any{"project": s.Project, "workspace": s.Workspace.Path, "source": snap, "focus": s.Workspace.Focus, "work": lines, "home": s.Home.Root}
+	cont := view.CheckContinuity(s, snap)
+	v := map[string]any{"project": s.Project, "workspace": s.Workspace.Path, "source": snap, "focus": s.Workspace.Focus, "work": lines, "home": s.Home.Root, "source_continuity": cont}
 	return c.emit(v, func(w io.Writer) {
 		fmt.Fprintf(w, "project    %s (%s)\nworkspace  %s\nsource     %s\n", s.Project.Name, s.Project.ID, s.Workspace.Path, snap.Short())
+		if warn := cont.Warning(s.Workspace.Path, s.Project.ID); warn != "" {
+			fmt.Fprintf(w, "\nWARNING: %s\n", warn)
+		}
 		if !gitx.Available() {
 			fmt.Fprintln(w, "           git is not available: source revisions cannot be recorded")
 		}

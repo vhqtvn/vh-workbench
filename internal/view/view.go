@@ -107,6 +107,9 @@ type Overview struct {
 	// Withheld is set when this view is for an independent participant:
 	// earlier interpretations were left out, as in their package.
 	Withheld *Withheld `json:"withheld,omitempty"`
+	// Continuity: whether this checkout still holds the commits recorded
+	// from it (set by callers that may run git; see CheckContinuity).
+	Continuity *Continuity `json:"source_continuity,omitempty"`
 
 	assignRev map[string]int
 }

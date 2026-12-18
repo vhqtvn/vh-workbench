@@ -112,6 +112,11 @@ func workShow(c *ctx, args []string) error {
 	if a, ok := independentOn(s, actor, id); ok {
 		o.WithholdInterpretations(a.ID)
 	}
+	cont := view.CheckContinuity(s, o.Source)
+	o.Continuity = &cont
+	if w := cont.Warning(s.Workspace.Path, s.Project.ID); w != "" {
+		o.Attention = append([]string{"source: " + w}, o.Attention...)
+	}
 	if err := c.emit(o, func(w io.Writer) { fmt.Fprint(w, view.Text(o)) }); err != nil {
 		return err
 	}

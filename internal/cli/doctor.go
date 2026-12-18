@@ -1,16 +1,20 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/vhqtvn/vh-workbench/internal/agentkit"
+	"github.com/vhqtvn/vh-workbench/internal/artifact"
 	"github.com/vhqtvn/vh-workbench/internal/buildinfo"
 	"github.com/vhqtvn/vh-workbench/internal/gitx"
 	"github.com/vhqtvn/vh-workbench/internal/registry"
 	"github.com/vhqtvn/vh-workbench/internal/store"
+	"github.com/vhqtvn/vh-workbench/internal/view"
 	"github.com/vhqtvn/vh-workbench/internal/workspace"
 )
 
@@ -129,23 +133,51 @@ func doctorProject(c *ctx, reg *registry.Registry, p registry.Project, add func(
 	}
 	works, _ := s.Store.Works(true)
 	missing, unknown := 0, 0
+	var corrupt []string
 	for _, w := range works {
+		rs, _ := s.Store.Resources(w.ID)
+		for _, r := range rs {
+			if r.Kind != "artifact" {
+				continue
+			}
+			if err := s.Artifacts.Check(r.SHA256); errors.Is(err, artifact.ErrCorrupt) {
+				corrupt = append(corrupt, r.ID)
+			} else if err != nil {
+				missing++
+			}
+		}
 		xs, _ := s.Store.Executions(w.ID)
 		for _, x := range xs {
 			if x.State != "finished" {
 				unknown++
-			} else if _, err := s.Artifacts.Path(x.OutputSHA); err != nil {
+			} else if err := s.Artifacts.Check(x.OutputSHA); errors.Is(err, artifact.ErrCorrupt) {
+				corrupt = append(corrupt, x.ID)
+			} else if err != nil {
 				missing++
 			}
 		}
 		as, _ := s.Store.Assignments(w.ID)
 		for _, a := range as {
-			if _, err := s.Artifacts.Path(a.PackageSHA); a.PackageSHA != "" && err != nil {
+			if a.PackageSHA == "" {
+				continue
+			}
+			if err := s.Artifacts.Check(a.PackageSHA); errors.Is(err, artifact.ErrCorrupt) {
+				corrupt = append(corrupt, a.ID)
+			} else if err != nil {
 				missing++
 			}
 		}
 	}
 	add("ok", scope, "%q: %d work item(s), state readable", p.Name, len(works))
+	if len(corrupt) > 0 {
+		add("fail", scope, "stored content of %s is corrupt (its bytes no longer match the recorded sha256); vhwb will not show it as the original", strings.Join(corrupt, ", "))
+	}
+	for _, ws := range wss {
+		snap, _ := gitx.Take(ws.Path)
+		if w := view.CheckContinuityOf(s.Store, snap, ws.BoundAt).Warning(ws.Path, p.ID); w != "" {
+			add("warn", scope, "%s", w)
+		}
+	}
 	if missing > 0 {
 		add("warn", scope, "%d stored artifact(s) are missing from %s; the records that reference them remain", missing, s.Artifacts.Dir)
 	}

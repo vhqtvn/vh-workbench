@@ -45,6 +45,7 @@ func cmdHandoff(c *ctx, args []string) error {
 	if *to == "" {
 		return usageErr("who is this for? pass --to NAME")
 	}
+	c.warnContinuity(s, s.Snapshot())
 	a, pkg, man, err := handoff.CreateWithManifest(s, handoff.Request{WorkID: id, To: *to, Purpose: *purpose, Brief: *brief, Budget: *budget, Actor: c.actor(s, "")})
 	if err != nil {
 		return err
@@ -293,6 +294,7 @@ func cmdReport(c *ctx, args []string) error {
 		return usageErr("say how it went: --status done|partial|blocked|failed")
 	}
 	now := s.Snapshot()
+	c.warnContinuity(s, now)
 	res, dup, err := s.Store.AddResult(store.Result{
 		AssignmentID: a.ID, Author: c.actor(s, a.Participant), Status: *status, Body: body, DeliveryKey: *key,
 		Source: now, SourceRelation: string(relation(s, a.Source, now)),

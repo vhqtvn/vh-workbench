@@ -307,3 +307,35 @@ func ShowFile(root, commit, rel string) ([]byte, error) {
 	cmd.Dir = root
 	return cmd.Output()
 }
+
+// Absent returns which of the given commits are not in the repository at
+// dir. ok is false when that cannot be asked (no git, not a repository).
+// shallow says the repository is a shallow clone, where old commits may be
+// absent without the history being different.
+func Absent(dir string, commits []string) (absent []string, shallow, ok bool) {
+	if !Available() || len(commits) == 0 {
+		return nil, false, false
+	}
+	if out, err := run(dir, "rev-parse", "--is-shallow-repository"); err == nil {
+		shallow = strings.TrimSpace(out) == "true"
+	} else {
+		return nil, false, false
+	}
+	cmd := exec.Command("git", "--no-optional-locks", "cat-file", "--batch-check=%(objectname) %(objecttype)")
+	cmd.Dir = dir
+	cmd.Stdin = strings.NewReader(strings.Join(commits, "\n") + "\n")
+	out, err := cmd.Output()
+	if err != nil {
+		return nil, shallow, false
+	}
+	lines := strings.Split(strings.TrimRight(string(out), "\n"), "\n")
+	if len(lines) != len(commits) {
+		return nil, shallow, false
+	}
+	for i, l := range lines {
+		if !strings.HasSuffix(l, " commit") {
+			absent = append(absent, commits[i])
+		}
+	}
+	return absent, shallow, true
+}

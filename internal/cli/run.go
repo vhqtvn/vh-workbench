@@ -25,6 +25,15 @@ type multiFlag []string
 func (m *multiFlag) String() string     { return strings.Join(*m, ",") }
 func (m *multiFlag) Set(v string) error { *m = append(*m, v); return nil }
 
+// warnContinuity tells, before something is recorded, that the repository
+// at this path no longer holds commits recorded from it. It does not stop
+// the command: a rewritten history is legitimate, and the owner decides.
+func (c *ctx) warnContinuity(s *workspace.Session, snap gitx.Snapshot) {
+	if w := view.CheckContinuity(s, snap).Warning(s.Workspace.Path, s.Project.ID); w != "" {
+		fmt.Fprintf(c.errw, "vhwb: warning: %s\n", w)
+	}
+}
+
 // target resolves the work (and default actor) from --for A or a work id.
 func (c *ctx) target(s *workspace.Session, forA string, pos []string) (workID, assignID, fallback string, rest []string, err error) {
 	if forA != "" {
@@ -105,6 +114,7 @@ func cmdRun(c *ctx, args []string) error {
 		return err
 	}
 	e := store.Execution{WorkID: workID, AssignmentID: assignID, Argv: argv, Cwd: c.cwd(), Criterion: strings.Join(strings.Fields(*checks), " "), Source: s.Snapshot(), Actor: c.actor(s, fallback)}
+	c.warnContinuity(s, e.Source)
 	for _, in := range inputs {
 		p := c.abs(in)
 		sha, size, err := artifact.HashFile(p)
@@ -221,6 +231,7 @@ func cmdAttach(c *ctx, args []string) error {
 		return usageErr("usage: vhwb attach [W] PATH|URL... [--copy] [--label L] [--for A]")
 	}
 	var out []store.Resource
+	c.warnContinuity(s, s.Snapshot())
 	for _, p := range pos {
 		r := store.Resource{WorkID: workID, AssignmentID: assignID, Label: strings.Join(strings.Fields(*label), " "), AddedBy: c.actor(s, fallback), Source: s.Snapshot()}
 		if strings.HasPrefix(p, "http://") || strings.HasPrefix(p, "https://") {
