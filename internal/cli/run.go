@@ -684,8 +684,15 @@ func showItem(c *ctx, args []string) error {
 			_, err = c.out.Write(b)
 			return err
 		}
-		return c.emit(map[string]any{"assignment": a, "package": string(b)}, func(w io.Writer) {
-			fmt.Fprintf(w, "%s -> %s  %s  objective r%d  source %s  [%s]  by %s at %s\n\n--- the package that was handed over ---\n%s", a.ID, a.Participant, a.Purpose, a.IntentRev, a.Source.Short(), a.Status, a.CreatedBy, a.CreatedAt, b)
+		// The package is what was handed over and stays so; what was recorded
+		// since goes next to it.
+		since := assignmentSince(s, a)
+		return c.emit(map[string]any{"assignment": a, "package": string(b), "since": since}, func(w io.Writer) {
+			fmt.Fprintf(w, "%s -> %s  %s  objective r%d  source %s  [%s]  by %s at %s\n", a.ID, a.Participant, a.Purpose, a.IntentRev, a.Source.Short(), a.Status, a.CreatedBy, a.CreatedAt)
+			for _, l := range since.Lines {
+				fmt.Fprintf(w, "since: %s\n", l)
+			}
+			fmt.Fprintf(w, "\n--- the package that was handed over (as it was then) ---\n%s", b)
 		})
 	case 'R':
 		r, err := s.Store.Result(id)
@@ -760,7 +767,8 @@ func showItem(c *ctx, args []string) error {
 			}
 			readBy = append(readBy, map[string]string{"id": x.ID, "work_id": x.WorkID, "criterion": x.Criterion, "outcome": x.Outcome(), "match": match})
 		}
-		v := map[string]any{"execution": e, "outcome": e.Outcome(), "output": pv.text, "output_shown": pv.shown, "output_complete": pv.complete, "output_truncated_when_captured": truncated, "assignment_objective_rev": arev, "attribution": attr, "read_by": readBy}
+		since := c.runSince(s, e)
+		v := map[string]any{"execution": e, "outcome": e.Outcome(), "output": pv.text, "output_shown": pv.shown, "output_complete": pv.complete, "output_truncated_when_captured": truncated, "assignment_objective_rev": arev, "attribution": attr, "read_by": readBy, "since": since}
 		if outErr != nil {
 			v["output_error"] = outErr.Error()
 			v["output_complete"], v["output_shown"] = false, ""
@@ -778,6 +786,9 @@ func showItem(c *ctx, args []string) error {
 			}
 			for _, in := range e.Inputs {
 				fmt.Fprintf(w, "  input     %s\n", view.InputLabel(in))
+			}
+			for _, l := range since.Lines {
+				fmt.Fprintf(w, "  since     %s\n", l)
 			}
 			for _, x := range readers {
 				if x.Candidate {
@@ -916,4 +927,72 @@ func assignmentRev(s *workspace.Session, id string) int {
 
 func entryAttribution(s *workspace.Session, e store.Entry) string {
 	return view.Attribution(e.IntentRev, e.AssignmentID, assignmentRev(s, e.AssignmentID))
+}
+
+// itemSince is what was recorded after an item that bears on it, for show:
+// one line each, and the facts behind them for JSON.
+type itemSince struct {
+	Lines        []string      `json:"lines"`
+	ObjectiveNow int           `json:"objective_now,omitempty"`
+	Reports      []string      `json:"reports,omitempty"`
+	WorkStatus   string        `json:"work_status,omitempty"`
+	Changed      []string      `json:"changed_since,omitempty"`
+	About        []store.Entry `json:"recorded_about,omitempty"`
+}
+
+func assignmentSince(s *workspace.Session, a store.Assignment) itemSince {
+	v := itemSince{Lines: []string{}}
+	if in, err := s.Store.CurrentIntent(a.WorkID); err == nil {
+		v.ObjectiveNow = in.Rev
+		if in.Rev != a.IntentRev {
+			v.Lines = append(v.Lines, fmt.Sprintf("the objective is now r%d (this was prepared under r%d; vhwb check %s)", in.Rev, a.IntentRev, a.ID))
+		}
+	}
+	rs, _ := s.Store.Results(a.WorkID)
+	for _, r := range rs {
+		if r.AssignmentID == a.ID {
+			v.Reports = append(v.Reports, r.ID)
+			v.Lines = append(v.Lines, fmt.Sprintf("reported in %s [%s] (vhwb show %s)", r.ID, r.Status, r.ID))
+		}
+	}
+	if a.Status == "withdrawn" {
+		v.Lines = append(v.Lines, "withdrawn by the owner — "+view.Clip(orDash(a.CloseNote), 200))
+	}
+	if w, err := s.Store.Work(a.WorkID); err == nil && (w.Status == "parked" || w.Status == "closed") {
+		v.WorkStatus = w.Status
+		v.Lines = append(v.Lines, fmt.Sprintf("the work item %s is %s", w.ID, w.Status))
+	}
+	return v
+}
+
+// runSince reads the run as work show does (the same withholding for an
+// independent participant) and keeps what bears on it now.
+func (c *ctx) runSince(s *workspace.Session, e store.Execution) itemSince {
+	v := itemSince{Lines: []string{}}
+	actor := c.actor(s, "")
+	o, err := view.Build(s, e.WorkID, actor == s.Config.Owner)
+	if err != nil {
+		return v
+	}
+	if a, ok := independentOn(s, actor, e.WorkID); ok {
+		o.WithholdInterpretations(a.ID)
+	}
+	for _, x := range o.Executions {
+		if x.ID != e.ID {
+			continue
+		}
+		if x.Earlier {
+			v.ObjectiveNow = o.Intent.Rev
+			v.Lines = append(v.Lines, fmt.Sprintf("the objective is now r%d; %s (whether this run still bears on r%d is a judgment)", o.Intent.Rev, x.Attribution, o.Intent.Rev))
+		}
+		if x.State == "finished" && x.SourceTracked && !x.SourceCurrent {
+			v.Changed = x.ChangedSince
+			v.Lines = append(v.Lines, "paths Git lists as changed since it ran: "+view.Paths(x.ChangedSince, x.ChangedKnown, 12))
+		}
+		for _, n := range x.About {
+			v.About = append(v.About, n)
+			v.Lines = append(v.Lines, fmt.Sprintf("%s %s by %s: %s", n.ID, n.Kind, n.Author, view.Clip(n.Body, 160)))
+		}
+	}
+	return v
 }

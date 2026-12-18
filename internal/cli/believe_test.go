@@ -379,3 +379,45 @@ func TestADecidedProposalIsNotListedAsOpen(t *testing.T) {
 	web.New(home.Home{Root: e.home}, nil).Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/p/"+pid+"/w/W1", nil))
 	mustContain(t, rec.Body.String(), "decided in <a")
 }
+
+// show A printed the package and its header as of the handoff, and show X the
+// run as of its finish: nothing said the objective had moved since, that a
+// report had arrived, that Git lists the source as changed, or that someone
+// had recorded an observation about the run, though work show said all of
+// it. Both now print "since" lines; the package is unchanged, and a reviewer
+// sees no more through show than through work show.
+func TestShowAssignmentAndRunSayWhatCameSince(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	write(t, filepath.Join(dir, "f"), "a\n")
+	git(t, dir, "add", "f")
+	git(t, dir, "commit", "-qm", "f")
+	e.ok(dir, "handoff", "--to", "agent:c") // A2
+	pkg := e.ok(dir, "show", "A2", "--raw")
+	e.ok(dir, "run", "--", "cat", "f") // X3
+	before := e.ok(dir, "show", "X3")
+	if strings.Contains(before, "since ") {
+		t.Fatalf("nothing changed yet, but:\n%s", before)
+	}
+	e.ok(dir, "add", "observation", "--re", "X3", "zzstale-observation") // N4
+	write(t, filepath.Join(dir, "f"), "b\n")
+	e.ok(dir, "revise", "--base", "1", "--reason", "wider", "o2")
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	e.ok(dir, "report", "A2", "--status", "done", "-m", "ok") // R5
+	t.Setenv("VHWB_ACTOR", "")
+	mustContain(t, e.ok(dir, "show", "A2"), "since: the objective is now r2 (this was prepared under r1", "since: reported in R5 [done]")
+	if e.ok(dir, "show", "A2", "--raw") != pkg {
+		t.Fatal("the package changed")
+	}
+	mustContain(t, e.ok(dir, "show", "X3"), "since     the objective is now r2", "since     paths Git lists as changed since it ran: f", "N4 observation by owner: zzstale-observation")
+	if v := e.js(dir, "show", "X3"); str(v, "since", "recorded_about", 0, "id") != "N4" {
+		t.Fatalf("json: %v", v["since"])
+	}
+	// An independent reviewer: show X3 withholds what work show withholds.
+	e.ok(dir, "handoff", "--to", "agent:r", "--purpose", "review")
+	t.Setenv("VHWB_ACTOR", "agent:r")
+	ws, x := e.ok(dir, "work", "show", "W1"), e.ok(dir, "show", "X3")
+	if strings.Contains(x, "zzstale-observation") != strings.Contains(ws, "zzstale-observation") {
+		t.Fatalf("reviewer: work show and show X3 disagree on N4:\n%s\n----\n%s", ws, x)
+	}
+}
