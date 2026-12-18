@@ -199,8 +199,14 @@ func capabilityItems() []discover.Item {
 			if s.Level > 0 {
 				t = d.Name + " › " + s.Heading
 			}
+			// The dogfood log narrates past sessions and mentions everything;
+			// it should not outrank the reference it is about.
+			w := 1.0
+			if d.Name == "dogfood" {
+				w = 0.6
+			}
 			items = append(items, discover.Item{Kind: d.Kind, ID: docRef(d.Name, s.Anchor), Title: t, Open: "vhwb docs " + docRef(d.Name, s.Anchor),
-				Name: s.Heading, Text: s.Body})
+				Name: s.Heading, Text: s.Body, Weight: w})
 		}
 	}
 	return items

@@ -214,10 +214,7 @@ func TestRepresentativeTasksFindTheirCapability(t *testing.T) {
 		{"continue work after an earlier session ran out of context", "handoff", 2},
 		{"why is an execution shown as stale", "design#3-source-identity-is-a-snapshot-not-a-branch", 3},
 		{"keep a private thought without issuing an instruction", "note", 1},
-		// Rank 3: a dogfood entry quotes this sentence verbatim, and show ties
-		// the README section on work show to 0.01 of a point; any edit to
-		// either text flips them. Not a ranking to tune prose against.
-		{"find the original command output associated with a report", "show", 3},
+		{"find the original command output associated with a report", "show", 2},
 		{"is a previous result still relevant after the owner changed the objective", "reconcile", 2},
 		{"independent investigation without inheriting a previous reviewer's conclusions", "handoff", 3},
 		{"replace an earlier correction", "correct", 1},

@@ -4,6 +4,72 @@ Notes from real use, most recent first. Each entry says what was done, what
 was awkward, and what changed because of it. Kept short; delete entries once
 they stop being informative.
 
+## 2026-12-18 — returning to a doubt: compare, private tries, stored-byte checks
+
+Setup: binaries built outside the checkout (the previous release commit
+and the working tree), fresh `VHWB_HOME` and `HOME` per session, the
+`examples/reader` model in a throwaway git repository, every command a
+separate process in a clean environment. Session logs are kept in the
+repository's ignored `tmp/`.
+
+**Recorded session (the author as owner, old binary first).** Objective:
+reconnect within 200 ms, keep the reading position mid-page, follow new
+messages at the bottom. Two runs at #90 (delta fails position, anchored
+passes), a private note naming them, a handoff, a report, the work closed,
+focus moved to another item; then a return in a clean shell. Predictions
+written first: finding the note is cheap (held: 2 commands); comparing the
+old run with the owner's own sample one row lower (#91) would take five or
+more commands and kilobytes (refuted for bytes — outputs are 220 bytes, two
+`show` cost 760 bytes); the owner's try would leak into the next package
+(held). What the old binary did not show at all: the example program judged
+#91 by a different criterion ("newest message visible" — #91 is the last
+page) than #90 ("reading position kept"), and `-at 95` is silently clamped.
+Also an owner slip: the note named the runs before they existed, with the
+wrong ids; nothing flagged it.
+
+Changed because of it: `vhwb compare X Y` (one command, 1.9 KB, puts the two
+`position:` lines side by side and marks command, criterion, outcome and
+output as different, inputs as unknown); `run --stdin-from X` to judge
+stored output under another criterion without re-running; `run --private`
+and `share` so a try is not a delegation. With the new binary the same
+return is find, two private tries, compare, share, handoff: the unshared try
+stays out of the package, the shared one carries "shared by the owner".
+
+**A second situation, chosen to differ.** A latency run passed with an
+implicit default (5 arriving messages, not in the command); the objective
+was revised to 200. work show and the continue package still said
+"exit 0 … source unchanged since". Runs are now marked as made under an
+earlier objective; `compare` shows `arrived=5` / `arrived=200` and PASS /
+FAIL; the owner's `add observation --re X` travels with the run.
+
+**Defects from the previous review, reproduced first, then fixed.** An
+independent reviewer following `find`'s suggestion read a report its
+package withheld; guide offered a new assignment on the focused item while
+the participant's own one was open; a same-size damaged blob was shown as
+[ok] and reused; a file attached in another worktree was printed as the
+original; `handoff --out` into a missing directory hid the assignment it had
+made; overrun caused only by the manifest went unreported; `check` said
+nothing about a withdrawal; a different repository at a bound path was
+accepted silently; 33 MiB of output lost its end; a live datagram socket
+could be removed. Each has a test that fails on the old code.
+
+**Comparative evaluation (live, fresh Claude subagents, same model as the
+author; no local model — not run).** One task in three media with the same
+history: native tools and a notes folder; the same plus one sentence
+("check the conditions and criterion an earlier result was measured
+under"); vhwb instead of the notes. No command names given. All three found
+everything: the latency evidence was measured with 5 messages and fails at
+200 (1820 ms), #91 is the last page and is judged as "at the end", the
+mid-page evidence still holds. Costs: 7 / 6 / 10 tool calls, about 31k / 35k
+/ 39k tokens. The prediction that the native agent would miss the hidden
+default was refuted: the default is printed in the saved output. The
+workbench run left attributed records for whoever comes next and pointed
+at the unreconciled report; it did not use `compare`, and it was puzzled by
+a gap in run ids (X5 was a report: one sequence numbers every kind).
+Conclusion recorded as such: for a single sitting with saved outputs,
+native tools and one sentence are enough; what this did not measure is the
+next participant, which is where the records are meant to pay off.
+
 ## 2026-12-18 — model correctness under interruption, and discovery
 
 Setup: a throwaway `VHWB_HOME` under the repository's ignored `tmp/`, this
