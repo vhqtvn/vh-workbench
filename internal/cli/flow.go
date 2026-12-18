@@ -38,7 +38,7 @@ func cmdHandoff(c *ctx, args []string) error {
 	if err != nil {
 		return err
 	}
-	id, _, err := c.workArg(s, pos)
+	id, _, err := c.recordWork(s, pos, "handed off")
 	if err != nil {
 		return err
 	}

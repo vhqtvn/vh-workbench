@@ -3,6 +3,7 @@ package cli
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -150,6 +151,12 @@ func TestOutputsDifferingInTheDroppedPartAreNotTheSame(t *testing.T) {
 	forgetStreamDigest(t, e, dir, "X3")
 	if st := aspect(t, e, dir, "X2", "X3", "output"); st != "unknown" {
 		t.Fatalf("old truncated record: %s", st)
+	}
+	// Read with --partial, how much is missing comes from vhwb's own marker,
+	// not from a digest the old record does not have (review of 632e404).
+	in3 := at(runJSON(t, e, dir, "--quiet", "--partial", "--stdin-from", "X3", "--", "true"), "inputs", 0)
+	if num(in3, "omitted") != 1 {
+		t.Fatalf("omitted bytes of an old record: %v", in3)
 	}
 }
 
@@ -308,4 +315,57 @@ func TestALegacyJudgementIsStillListed(t *testing.T) {
 	db.Close()
 	mustContain(t, e.ok(dir, "show", "X2"), "read by   X3 on W1")
 	mustContain(t, e.ok(dir, "compare", "X2", "X2"), "X3  re-read its output on W1")
+	// The same output read by an old and a new run is the same input.
+	e.ok(dir, "run", "--stdin-from", "X2", "--", "cat") // X4
+	if st := aspect(t, e, dir, "X3", "X4", "inputs"); st != "same" {
+		t.Fatalf("old and new reader of X2: inputs %s", st)
+	}
+	if str(e.js(dir, "show", "X3"), "execution", "inputs", 0, "from_run") != "X2" {
+		t.Fatal("old input not recognised in show")
+	}
+}
+
+// Review of 632e404: judgements shown under a run kept their arguments apart
+// only in show, not in compare; read_by was null; the hint was text only.
+func TestJudgementsKeepTheirArgumentsAndJSONSaysWhatToDo(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	e.ok(dir, "run", "--", "printf", "a  b\n")                          // X2
+	e.run(dir, "run", "--stdin-from", "X2", "--", "grep", "-q", "a  b") // X3
+	e.run(dir, "run", "--stdin-from", "X2", "--", "grep", "-q", "a b")  // X4
+	mustContain(t, e.ok(dir, "compare", "X2", "X2"), "`grep -q 'a  b'`", "`grep -q 'a b'`")
+	v := e.js(dir, "compare", "X2", "X2")
+	if !strings.Contains(fmt.Sprint(v["next"]), "vhwb run W1 --stdin-from X2") {
+		t.Fatalf("JSON next: %v", v["next"])
+	}
+	e.ok(dir, "run", "--", "true") // X5
+	if b, _ := json.Marshal(e.js(dir, "show", "X5")["read_by"]); string(b) != "[]" {
+		t.Fatalf("read_by: %s", b)
+	}
+}
+
+// Review of 632e404: with a closed focus, run was refused but note, add,
+// attach and handoff recorded on the closed work item silently.
+func TestNothingIsRecordedOnAClosedWorkItemUnlessNamed(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	e.ok(dir, "work", "close", "W1", "-m", "done")
+	write(t, filepath.Join(dir, "f"), "x")
+	for _, args := range [][]string{
+		{"note", "afterthought"},
+		{"add", "observation", "x"},
+		{"attach", "f"},
+		{"handoff", "--to", "agent:a"},
+		{"run", "--", "true"},
+	} {
+		mustContain(t, e.fails(2, dir, args...), "W1 is closed (it is your focus)", "vhwb work reopen W1")
+	}
+	t.Setenv("VHWB_WORK", "W1")
+	mustContain(t, e.fails(2, dir, "note", "x"), "W1 is closed (VHWB_WORK names it)")
+	t.Setenv("VHWB_WORK", "")
+	// Named, it is recorded there and W1 stays closed.
+	e.ok(dir, "note", "W1", "afterthought")
+	if str(e.js(dir, "work", "show", "W1"), "work", "status") != "closed" {
+		t.Fatal("W1 reopened")
+	}
 }

@@ -384,6 +384,25 @@ func (c *ctx) workArg(s *workspace.Session, pos []string) (string, []string, err
 	return "", nil, usageErr("which work? name one of %s, or set a default with `vhwb work focus W`", strings.Join(ids, ", "))
 }
 
+// recordWork resolves the work item a command records on. A work item
+// chosen implicitly (focus, VHWB_WORK) must be open: a closed one is never
+// written to unless named, nor reopened. Naming it (W...) records there.
+func (c *ctx) recordWork(s *workspace.Session, pos []string, what string) (string, []string, error) {
+	named := len(pos) > 0 && isID(pos[0], "W")
+	id, rest, err := c.workArg(s, pos)
+	if err != nil || named {
+		return id, rest, err
+	}
+	if w, _ := s.Store.Work(id); w.Status == "closed" {
+		why := "it is your focus"
+		if os.Getenv("VHWB_WORK") != "" {
+			why = "VHWB_WORK names it"
+		}
+		return "", nil, usageErr("%s is closed (%s); nothing was %s.\nName it to record there anyway (it stays closed): vhwb <command> %s ...   or choose open work: vhwb work focus W   (or vhwb work reopen %s)", id, why, what, id, id)
+	}
+	return id, rest, nil
+}
+
 // text joins positional words, or reads a file / stdin.
 func (c *ctx) text(pos []string, file string) (string, error) {
 	switch {

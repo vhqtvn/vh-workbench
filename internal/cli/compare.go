@@ -40,6 +40,7 @@ func cmdCompare(c *ctx, args []string) error {
 		changed, known = gitx.Changed(s.Workspace.Path, a.Source, b.Source)
 	}
 	cmp := view.CompareRuns(sides[0], sides[1], changed, known, *budget)
+	cmp.Next = rejudgeHint(c, s, sides[0].Exec)
 	return c.emit(cmp, func(w io.Writer) {
 		fmt.Fprintf(w, "%s vs %s\n", cmp.A, cmp.B)
 		for _, as := range cmp.Aspects {
@@ -76,7 +77,7 @@ func cmdCompare(c *ctx, args []string) error {
 		for _, l := range cmp.Limits {
 			fmt.Fprintf(w, "%s\n", l)
 		}
-		for _, l := range rejudgeHint(c, s, sides[0].Exec) {
+		for _, l := range cmp.Next {
 			fmt.Fprintln(w, l)
 		}
 	})

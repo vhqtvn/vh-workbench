@@ -243,9 +243,12 @@ edited, and nothing re-executes a recorded command by itself. That run is
 recorded on X's work item unless another is named (`run W` or `--for A`),
 since it is about X, not about whatever has the focus; if X's work item is
 closed it is refused until a destination is named, and naming the closed
-one records there without reopening it. A plain run whose focus is a closed
-work item is refused the same way. The input is recorded by run id, not by
-a label, and X lists every run that read it, on any work item. When X's
+one records there without reopening it. Every command that records (run,
+note, add, attach, handoff, revise) refuses a closed work item it would
+pick implicitly (focus, `VHWB_WORK`) and says how to name it or reopen it. The input is recorded by run id, not by
+a label, and X lists every run that read it, on any work item; runs
+recorded before that field are recognised by their label together with X's
+output digest. When X's
 output was truncated at capture, the judging command would read a part as
 the whole, so it is refused unless `--partial` is given, and the new run
 records the input as partial, with the number of bytes it never saw. A run made

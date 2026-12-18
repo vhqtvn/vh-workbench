@@ -4,6 +4,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"strings"
 
 	"github.com/vhqtvn/vh-workbench/internal/gitx"
 )
@@ -20,7 +21,10 @@ type Input struct {
 	// Partial: that output was truncated when captured and the command read
 	// only its kept part; Omitted bytes of what the run wrote never reached it.
 	Partial bool  `json:"partial,omitempty"`
-	Omitted int64 `json:"omitted,omitempty"`
+	Omitted int64 `json:"omitted,omitempty"` // 0 on a partial input: not known
+	// Recognised: FromRun (and Partial) were not recorded but derived when
+	// read, from the label and digest a run recorded before FromRun existed.
+	Recognised bool `json:"recognised,omitempty"`
 }
 
 // legacyStoredInput is the label runs recorded before FromRun existed.
@@ -176,8 +180,45 @@ func scanExec(r interface{ Scan(...any) error }) (Execution, error) {
 }
 
 func (s *Store) Execution(id string) (Execution, error) {
+	e, err := s.execution(id)
+	if err == nil {
+		s.recognise(&e)
+	}
+	return e, err
+}
+
+func (s *Store) execution(id string) (Execution, error) {
 	e, err := scanExec(s.q.QueryRow(`SELECT `+execCols+` FROM execution WHERE id=?`, id))
 	return e, notFound("execution", id, err)
+}
+
+// recognise fills FromRun on inputs recorded before it existed: the label
+// "X9 (stored output)" with exactly X9's output digest. Whether that input
+// was partial follows from X9 (how much was missing is not known then).
+func (s *Store) recognise(e *Execution) {
+	for i, in := range e.Inputs {
+		id, ok := strings.CutSuffix(in.Path, " (stored output)")
+		if in.FromRun != "" || !ok || !isRunID(id) {
+			continue
+		}
+		src, err := s.execution(id)
+		if err != nil || !in.Reads(src) {
+			continue
+		}
+		e.Inputs[i].FromRun, e.Inputs[i].Recognised, e.Inputs[i].Partial = id, true, src.Truncated()
+	}
+}
+
+func isRunID(id string) bool {
+	if len(id) < 2 || id[0] != 'X' {
+		return false
+	}
+	for _, r := range id[1:] {
+		if r < '0' || r > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Store) Executions(workID string) ([]Execution, error) {
@@ -217,7 +258,14 @@ func (s *Store) executions(where string, args ...any) ([]Execution, error) {
 		}
 		out = append(out, e)
 	}
-	return out, rows.Err()
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i := range out {
+		s.recognise(&out[i])
+	}
+	return out, nil
 }
 
 // Resource is a reference to material: a file left where it lives, a copy

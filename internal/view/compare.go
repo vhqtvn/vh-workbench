@@ -54,6 +54,8 @@ type Comparison struct {
 	NotRecorded []string          `json:"not_recorded"`
 	Judgments   map[string][]Item `json:"judgments"`
 	Limits      []string          `json:"limits"`
+	// Next: commands to go on from here, with their destination named.
+	Next []string `json:"next,omitempty"`
 }
 
 // Item is a short reference to a record bearing on one of the runs.
@@ -161,7 +163,7 @@ func CompareRuns(a, b RunSide, changed []string, changedKnown bool, budget int) 
 			items = append(items, Item{e.ID, fmt.Sprintf("%s by %s: %s", e.Kind, e.Author, clip(e.Body, 160))})
 		}
 		for _, x := range s.Rejudged {
-			items = append(items, Item{x.ID, fmt.Sprintf("re-read its output on %s: `%s` → %s; checks: %s", x.WorkID, clip(QuoteArgv(x.Argv), 80), x.Outcome(), orNone(x.Criterion))})
+			items = append(items, Item{x.ID, fmt.Sprintf("re-read its output on %s: `%s` → %s; checks: %s", x.WorkID, ClipLine(QuoteArgv(x.Argv), 80), x.Outcome(), orNone(x.Criterion))})
 		}
 		c.Judgments[s.Exec.ID] = append([]Item{}, items...)
 	}
@@ -241,8 +243,10 @@ func equalInputs(a, b []store.Input) bool {
 		return false
 	}
 	for i := range a {
+		// A run's stored output is identified by the run, a file by its
+		// path; the digest decides the bytes either way.
 		x, y := a[i], b[i]
-		if x.FromRun != y.FromRun || (x.FromRun == "" && x.Path != y.Path) || x.SHA256 != y.SHA256 || x.Partial != y.Partial {
+		if x.FromRun != y.FromRun || (x.FromRun == "" && x.Path != y.Path) || x.SHA256 != y.SHA256 {
 			return false
 		}
 	}
@@ -378,7 +382,11 @@ func InputLabel(in store.Input) string {
 	}
 	d := fmt.Sprintf("%s stored output sha256:%s (%d bytes)", in.FromRun, short(in.SHA256), in.Size)
 	if in.Partial {
-		d += fmt.Sprintf(", PARTIAL: %d bytes %s wrote were not kept and never reached this command; it read vhwb's marker line in their place", in.Omitted, in.FromRun)
+		n := "an unknown number of"
+		if in.Omitted > 0 {
+			n = fmt.Sprintf("%d", in.Omitted)
+		}
+		d += fmt.Sprintf(", PARTIAL: %s bytes %s wrote were not kept and never reached this command; it read vhwb's marker line in their place", n, in.FromRun)
 	}
 	return d
 }
@@ -452,7 +460,9 @@ func lineDiff(a, b []byte, nameA, nameB string, budget int) ([]string, int) {
 		shown++
 		return true
 	}
-	if na*nb <= 1<<21 {
+	// The alignment table is (na+1)*(nb+1): only small middles get one. A
+	// bound on each side also keeps an empty side against a long one out.
+	if na <= 1<<12 && nb <= 1<<12 && (na+1)*(nb+1) <= 1<<21 {
 		la, lb := splitLines(string(ma)), splitLines(string(mb))
 		w := len(lb) + 1
 		t := make([]int32, (len(la)+1)*w)

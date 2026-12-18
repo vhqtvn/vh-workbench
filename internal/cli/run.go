@@ -49,7 +49,7 @@ func (c *ctx) target(s *workspace.Session, forA string, pos []string) (workID, a
 		}
 		return a.WorkID, a.ID, a.Participant, pos, nil
 	}
-	workID, rest, err = c.workArg(s, pos)
+	workID, rest, err = c.recordWork(s, pos, "recorded")
 	return workID, "", "", rest, err
 }
 
@@ -74,16 +74,11 @@ func (c *ctx) runTarget(s *workspace.Session, forA string, pos []string, src sto
 		}
 		return
 	}
-	here, _, hereErr := c.workArg(s, pos)
 	if src.ID == "" {
-		if hereErr != nil {
-			return "", "", "", hereErr
-		}
-		if w, _ := s.Store.Work(here); w.Status == "closed" {
-			return "", "", "", usageErr("%s is closed (it is your focus); nothing was run.\nRecord on it anyway: vhwb run %s -- ...   or choose open work: vhwb work focus W   (or vhwb work reopen %s)", here, here, here)
-		}
-		return here, "", "", nil
+		workID, _, err = c.recordWork(s, pos, "run")
+		return workID, "", "", err
 	}
+	here, _, hereErr := c.workArg(s, pos)
 	if w, _ := s.Store.Work(src.WorkID); w.Status == "closed" {
 		alt := ""
 		if hereErr == nil && here != src.WorkID {
@@ -177,6 +172,21 @@ func (c *capWriter) Write(p []byte) (int, error) {
 		}
 	}
 	return total, nil
+}
+
+// droppedFromMarker reads the count from the marker finish() writes where
+// the middle was dropped: right after the kept head, so a command's own
+// output cannot be mistaken for it. 0 when there is no such marker.
+func droppedFromMarker(kept []byte) int64 {
+	at := maxCapture / 2
+	if len(kept) <= at {
+		return 0
+	}
+	var n int64
+	if _, err := fmt.Sscanf(string(kept[at:min(len(kept), at+120)]), "\n[vhwb: output truncated: %d bytes omitted here", &n); err != nil {
+		return 0
+	}
+	return n
 }
 
 // stream returns the digest and length of everything written.
@@ -274,9 +284,8 @@ func cmdRun(c *ctx, args []string) error {
 		}
 		in := store.Input{Path: src.ID + " stored output", FromRun: src.ID, SHA256: src.OutputSHA}
 		if src.Truncated() {
-			_, whole, known := src.Whole()
 			omitted := "an unknown number of"
-			if known {
+			if _, whole, known := src.Whole(); known {
 				in.Omitted = whole - maxCapture
 				omitted = strconv.FormatInt(in.Omitted, 10)
 			}
@@ -288,6 +297,9 @@ func cmdRun(c *ctx, args []string) error {
 		b, err := s.Artifacts.Read(src.OutputSHA)
 		if err != nil {
 			return fmt.Errorf("%s: its stored output cannot be used: %w; nothing was run", src.ID, err)
+		}
+		if in.Partial && in.Omitted == 0 {
+			in.Omitted = droppedFromMarker(b) // older records: vhwb's own marker says
 		}
 		if src.Private && sharedRun(s, src) == "" && !e.Private {
 			// Its output would otherwise reach participants through this run.
@@ -693,7 +705,7 @@ func showItem(c *ctx, args []string) error {
 		pv := preview(out, displayLimit)
 		truncated := e.Truncated()
 		readers := c.readersOf(s, e)
-		var readBy []map[string]string
+		readBy := []map[string]string{}
 		for _, x := range readers {
 			readBy = append(readBy, map[string]string{"id": x.ID, "work_id": x.WorkID, "criterion": x.Criterion, "outcome": x.Outcome()})
 		}

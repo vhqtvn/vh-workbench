@@ -206,7 +206,7 @@ func addEntry(c *ctx, name, kind string, args []string) error {
 			return err
 		}
 		e.WorkID, fallback = a.WorkID, a.Participant
-	} else if e.WorkID, pos, err = c.workArg(s, pos); err != nil {
+	} else if e.WorkID, pos, err = c.recordWork(s, pos, "recorded"); err != nil {
 		return err
 	}
 	e.Author = c.actor(s, fallback)
@@ -261,7 +261,7 @@ func cmdRevise(c *ctx, args []string) error {
 	if err != nil {
 		return err
 	}
-	id, pos, err := c.workArg(s, pos)
+	id, pos, err := c.recordWork(s, pos, "revised")
 	if err != nil {
 		return err
 	}

@@ -57,4 +57,15 @@ func TestLineDiffOfLargeOutputsStaysBounded(t *testing.T) {
 	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 8<<20 {
 		t.Fatalf("lineDiff allocated %d MB for a 4000-byte budget", alloc>>20)
 	}
+	// One side empty after a common start (review of 632e404: 336 MB).
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	got, omitted = lineDiff(nil, b, "A", "B", 4000)
+	runtime.ReadMemStats(&after)
+	if len(got) == 0 || omitted == 0 {
+		t.Fatalf("diff against empty: %d lines, %d omitted", len(got), omitted)
+	}
+	if alloc := after.TotalAlloc - before.TotalAlloc; alloc > 8<<20 {
+		t.Fatalf("lineDiff against an empty side allocated %d MB", alloc>>20)
+	}
 }
