@@ -219,3 +219,40 @@ func TestShowAReadingShowsTheResultItJudges(t *testing.T) {
 		t.Fatalf("C3: exit %d %s", code, stderr)
 	}
 }
+
+// A package handed over before a correction was withdrawn still lists it, as
+// it was (the package is what was given). Whoever follows its id read
+// "N2  correction ..." with nothing saying it is no longer in force; the
+// same for a replaced correction, and for a proposal the owner has decided.
+// show N now says what was recorded later about the entry.
+func TestShowAnEntrySaysWhatWasRecordedLaterAboutIt(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	e.ok(dir, "correct", "never change the wire format")              // N2
+	e.ok(dir, "handoff", "--to", "agent:c", "--purpose", "implement") // A3
+	pkg := e.ok(dir, "show", "A3", "--raw")
+	e.ok(dir, "correct", "--withdraw", "N2", "the format is ours now") // N4
+	for _, actor := range []string{"", "agent:c"} {
+		t.Setenv("VHWB_ACTOR", actor)
+		mustContain(t, e.ok(dir, "show", "N2"), "NO LONGER IN FORCE: withdrawn by N4 — the format is ours now", "never change the wire format")
+		if l := e.js(dir, "show", "N2"); str(l, "later", "ended_by") != "N4" || str(l, "body") != "never change the wire format" {
+			t.Fatalf("%q json: %v", actor, l)
+		}
+		// What was handed over is not rewritten.
+		if e.ok(dir, "show", "A3", "--raw") != pkg {
+			t.Fatal("the package changed")
+		}
+	}
+	t.Setenv("VHWB_ACTOR", "")
+	e.ok(dir, "correct", "keep v1 clients working")                    // N5
+	e.ok(dir, "correct", "--replaces", "N5", "keep v1 and v2 working") // N6
+	mustContain(t, e.ok(dir, "show", "N5"), "NO LONGER IN FORCE: replaced by N6")
+	if strings.Contains(e.ok(dir, "show", "N6"), "NO LONGER") {
+		t.Fatal("the replacement is in force")
+	}
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	e.ok(dir, "add", "proposal", "--for", "A3", "split the parser out") // N7
+	t.Setenv("VHWB_ACTOR", "")
+	e.ok(dir, "add", "decision", "--re", "N7", "no: keep it in one package") // N8
+	mustContain(t, e.ok(dir, "show", "N7"), "decided in N8 by owner: no: keep it in one package")
+}

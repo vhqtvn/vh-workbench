@@ -701,39 +701,18 @@ func showItem(c *ctx, args []string) error {
 		}
 		// The owner's readings of it go with it: a package points here for
 		// the full text, and the reading is part of what the result now is.
-		var recs []store.Reconciliation
-		all, _ := s.Store.Reconciliations(r.WorkID)
-		for _, rc := range all {
-			if rc.ResultID == r.ID {
-				recs = append(recs, rc)
-			}
-		}
-		cur := 0
-		if in, err := s.Store.CurrentIntent(r.WorkID); err == nil {
-			cur = in.Rev
-		}
+		recs, cur := view.Readings(s.Store, r)
 		v := struct {
 			store.Result
 			Reconciliations []store.Reconciliation `json:"reconciliations"`
 		}{r, recs}
-		if v.Reconciliations == nil {
-			v.Reconciliations = []store.Reconciliation{}
-		}
 		return c.emit(v, func(w io.Writer) {
 			fmt.Fprintf(w, "%s  [%s] by %s on %s at %s\nanswers objective r%d (objective was r%d when it arrived)\nsource %s (%s relative to the assignment)\n", r.ID, r.Status, r.Author, r.AssignmentID, r.CreatedAt, r.IntentRev, r.ReceivedIntentRev, r.Source.Short(), r.SourceRelation)
 			if len(recs) == 0 {
 				fmt.Fprintf(w, "owner's reading: none recorded (vhwb reconcile %s ...)\n", r.ID)
 			}
 			for _, rc := range recs {
-				when := "the current objective"
-				if rc.IntentRev != cur {
-					when = fmt.Sprintf("an earlier objective; it is now r%d", cur)
-				}
-				fmt.Fprintf(w, "owner's reading %s against r%d (%s): %s", rc.ID, rc.IntentRev, when, rc.Verdict)
-				if rc.Note != "" {
-					fmt.Fprintf(w, " — %s", view.LineSafe(rc.Note))
-				}
-				fmt.Fprintln(w)
+				fmt.Fprintln(w, view.ReadingLine(rc, cur))
 			}
 			fmt.Fprintf(w, "\n%s\n", r.Body)
 		})
@@ -889,8 +868,19 @@ func showItem(c *ctx, args []string) error {
 			// would tell a participant that a private note is there.
 			return fmt.Errorf("entry %s: %w", id, store.ErrNotFound)
 		}
-		return c.emit(e, func(w io.Writer) {
-			fmt.Fprintf(w, "%s  %s by %s at %s (%s)\n\n%s\n", e.ID, e.Kind, e.Author, e.CreatedAt, entryAttribution(s, e), e.Body)
+		// What was recorded later changes what it means: a package handed
+		// over before a withdrawal still lists the correction, and points here.
+		later := view.LaterAbout(s.Store, e, c.actor(s, "") == s.Config.Owner)
+		v := struct {
+			store.Entry
+			Later view.EntryLater `json:"later"`
+		}{e, later}
+		return c.emit(v, func(w io.Writer) {
+			fmt.Fprintf(w, "%s  %s by %s at %s (%s)\n", e.ID, e.Kind, e.Author, e.CreatedAt, entryAttribution(s, e))
+			for _, l := range later.Lines() {
+				fmt.Fprintln(w, l)
+			}
+			fmt.Fprintf(w, "\n%s\n", e.Body)
 		})
 	}
 }
