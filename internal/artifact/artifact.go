@@ -1,6 +1,7 @@
 // Package artifact is a content-addressed blob store on the filesystem.
 // Blobs are immutable and named by SHA-256, so a reference can always say
-// whether the bytes it points at are present and intact.
+// whether the bytes it points at are present and intact. Read checks the
+// digest of the very bytes it returns; Path only says a file is there.
 package artifact
 
 import (
@@ -16,7 +17,13 @@ import (
 
 type Store struct{ Dir string }
 
-var ErrMissing = errors.New("artifact missing")
+var (
+	ErrMissing = errors.New("artifact missing")
+	// ErrCorrupt: a file is stored under the id but its bytes have a
+	// different digest (damaged disk, a restore from the wrong backup, a
+	// hand edit). Its content is never returned as if it were the blob.
+	ErrCorrupt = errors.New("artifact corrupt: stored bytes do not match their id")
+)
 
 func (s Store) path(sha string) string { return filepath.Join(s.Dir, sha[:2], sha) }
 
@@ -46,7 +53,10 @@ func (s Store) Put(r io.Reader) (sha string, size int64, err error) {
 	sha = hex.EncodeToString(h.Sum(nil))
 	dst := s.path(sha)
 	if st, err := os.Stat(dst); err == nil && st.Size() == size {
-		return sha, size, nil // already stored (a truncated copy is replaced below)
+		if got, _, err := HashFile(dst); err == nil && got == sha {
+			return sha, size, nil // already stored and intact
+		}
+		// Same size, different bytes: replaced below with what was just read.
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", 0, err
@@ -79,12 +89,37 @@ func (s Store) Path(sha string) (string, error) {
 	return p, nil
 }
 
+// Read returns the blob's bytes after checking that they hash to sha.
 func (s Store) Read(sha string) ([]byte, error) {
 	p, err := s.Path(sha)
 	if err != nil {
 		return nil, err
 	}
-	return os.ReadFile(p)
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return nil, err
+	}
+	if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != sha {
+		return nil, fmt.Errorf("%w: %s (%d bytes on disk)", ErrCorrupt, sha, len(b))
+	}
+	return b, nil
+}
+
+// Check hashes a stored blob without keeping it in memory: nil, ErrMissing
+// or ErrCorrupt.
+func (s Store) Check(sha string) error {
+	p, err := s.Path(sha)
+	if err != nil {
+		return err
+	}
+	got, n, err := HashFile(p)
+	if err != nil {
+		return err
+	}
+	if got != sha {
+		return fmt.Errorf("%w: %s (%d bytes on disk)", ErrCorrupt, sha, n)
+	}
+	return nil
 }
 
 // HashFile returns the SHA-256 and size of a file without storing it.

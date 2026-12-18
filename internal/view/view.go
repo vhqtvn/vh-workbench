@@ -7,6 +7,9 @@
 package view
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -71,7 +74,10 @@ type Ended struct {
 
 type ResourceView struct {
 	store.Resource
-	State string `json:"state"` // ok | changed | missing | unverified
+	State string `json:"state"` // file: ok | changed | missing; artifact: stored | missing; url: unverified
+	// AttachedIn: a file referenced in place that was attached in another
+	// checkout; "changed" then may only mean "a different file".
+	AttachedIn string `json:"attached_in,omitempty"`
 }
 
 type Overview struct {
@@ -134,7 +140,9 @@ func (o *Overview) IsNew(id string) bool {
 	return false
 }
 
-// ResourceState checks a reference against what is on disk right now.
+// ResourceState is the cheap state of a reference, for lists: a kept
+// snapshot is "stored" (present; its bytes are checked when it is opened),
+// a file in place is hashed and is "ok", "changed" or "missing".
 func ResourceState(s *workspace.Session, r store.Resource) string {
 	switch r.Kind {
 	case "url":
@@ -143,16 +151,52 @@ func ResourceState(s *workspace.Session, r store.Resource) string {
 		if _, err := s.Artifacts.Path(r.SHA256); err != nil {
 			return "missing"
 		}
-		return "ok"
+		return "stored"
 	}
-	p := ResourcePath(s, r)
-	if _, err := os.Stat(p); err != nil {
-		return "missing"
+	st, _ := OpenResource(s, r)
+	return st
+}
+
+// OpenResource reads a reference once and judges those same bytes:
+//
+//	artifact  "verified" | "corrupt" | "missing"
+//	file      "ok" | "changed" | "missing"   (content is the file as it is now)
+//	url       "unverified", no content
+//
+// Content is nil for "corrupt": damaged bytes are never handed out as the
+// snapshot.
+func OpenResource(s *workspace.Session, r store.Resource) (state string, content []byte) {
+	switch r.Kind {
+	case "url":
+		return "unverified", nil
+	case "artifact":
+		b, err := s.Artifacts.Read(r.SHA256)
+		switch {
+		case errors.Is(err, artifact.ErrCorrupt):
+			return "corrupt", nil
+		case err != nil:
+			return "missing", nil
+		}
+		return "verified", b
 	}
-	if sha, _, err := artifact.HashFile(p); err != nil || sha != r.SHA256 {
-		return "changed"
+	b, err := os.ReadFile(ResourcePath(s, r))
+	if err != nil {
+		return "missing", nil
 	}
-	return "ok"
+	if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != r.SHA256 {
+		return "changed", b
+	}
+	return "ok", b
+}
+
+// ResourceElsewhere says, for a file referenced in place, when it was
+// attached in a different checkout than the one open now: a relative path
+// then names a different file, which may or may not hold the same bytes.
+func ResourceElsewhere(now gitx.Snapshot, r store.Resource) string {
+	if r.Kind != "file" || filepath.IsAbs(r.Ref) || r.Source.Root == "" || now.Root == "" || r.Source.Root == now.Root {
+		return ""
+	}
+	return r.Source.Root
 }
 
 // ResourcePath is where a file reference points on this machine.
@@ -380,7 +424,7 @@ func Derive(s *workspace.Session, f *Facts, src gitx.Snapshot, private bool) *Ov
 	}
 
 	for _, r := range f.Resources {
-		rv := ResourceView{Resource: r, State: ResourceState(s, r)}
+		rv := ResourceView{Resource: r, State: ResourceState(s, r), AttachedIn: ResourceElsewhere(o.Source, r)}
 		if rv.State == "missing" {
 			o.Attention = append(o.Attention, fmt.Sprintf("%s: %s is missing (%s)", r.ID, r.Ref, r.Kind))
 		}

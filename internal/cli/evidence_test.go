@@ -208,7 +208,7 @@ func TestMissingSourceAndArtifactAreVisible(t *testing.T) {
 		t.Fatalf("snapshot content %q", got)
 	}
 	mustContain(t, attention(e, dir), "F2: trace.log is missing")
-	mustContain(t, e.ok(dir, "work", "show"), "F2  file     MISSING", "F3  artifact ok", "F4  url      UNVERIFIED")
+	mustContain(t, e.ok(dir, "work", "show"), "F2  file     MISSING", "F3  artifact stored", "F4  url      UNVERIFIED")
 
 	// The artifact store loses blobs: records stay, the loss is named.
 	id := str(e.js(dir, "status"), "project", "id")

@@ -271,6 +271,7 @@ func cmdAttach(c *ctx, args []string) error {
 func cmdShow(c *ctx, args []string) error {
 	fs := c.flags("show")
 	raw := fs.Bool("raw", false, "print only the content (package text, captured output, file bytes)")
+	current := fs.Bool("current", false, "with --raw: print a changed file as it is now")
 	patch := fs.Bool("patch", false, "for an assignment: the uncommitted changes kept at handoff")
 	pos, _, err := c.parse(args)
 	if err != nil {
@@ -292,6 +293,9 @@ func cmdShow(c *ctx, args []string) error {
 			return nil, fmt.Errorf("%s has no stored %s", id, what)
 		}
 		b, err := s.Artifacts.Read(sha)
+		if errors.Is(err, artifact.ErrCorrupt) {
+			return nil, fmt.Errorf("%s: its %s is corrupt in the artifact store (%s): %w; nothing printed", id, what, s.Artifacts.Dir, err)
+		}
 		if err != nil {
 			return nil, fmt.Errorf("%s: its %s is missing from the artifact store (%s): %w", id, what, s.Artifacts.Dir, err)
 		}
@@ -372,31 +376,43 @@ func cmdShow(c *ctx, args []string) error {
 		if err != nil {
 			return err
 		}
-		state := view.ResourceState(s, r)
-		var content []byte
-		switch r.Kind {
-		case "artifact":
-			content, _ = s.Artifacts.Read(r.SHA256)
-		case "file":
-			content, _ = os.ReadFile(view.ResourcePath(s, r))
-		}
+		state, content := view.OpenResource(s, r)
+		elsewhere := view.ResourceElsewhere(s.Snapshot(), r)
 		if *raw {
-			if state == "missing" {
+			switch state {
+			case "missing":
 				return fmt.Errorf("%s: %s is missing", id, r.Ref)
+			case "corrupt":
+				return fmt.Errorf("%s: the kept snapshot of %s is corrupt (its bytes no longer hash to %s); nothing printed", id, r.Ref, short(r.SHA256))
+			case "unverified":
+				return fmt.Errorf("%s is a link, not stored content: %s", id, r.Ref)
+			case "changed":
+				if !*current {
+					where := ""
+					if elsewhere != "" {
+						where = fmt.Sprintf(" It was attached in %s; this checkout has a different file at that path.", elsewhere)
+					}
+					return fmt.Errorf("%s: %s has changed since it was attached (sha256 %s then); the bytes here are not the ones referenced.%s `vhwb show %s --raw --current` prints the file as it is now", id, r.Ref, short(r.SHA256), where, id)
+				}
 			}
 			_, err = c.out.Write(content)
 			return err
 		}
-		return c.emit(map[string]any{"resource": r, "state": state}, func(w io.Writer) {
+		return c.emit(map[string]any{"resource": r, "state": state, "attached_in": elsewhere}, func(w io.Writer) {
 			fmt.Fprintf(w, "%s  %s %s  [%s]  %s\n  added by %s at %s, source then %s\n  sha256 %s (%d bytes)\n", r.ID, r.Kind, r.Ref, state, r.Label, r.AddedBy, r.CreatedAt, r.Source.Short(), r.SHA256, r.Size)
+			if elsewhere != "" {
+				fmt.Fprintf(w, "  attached in %s, another checkout: the same relative path here is a different file\n", elsewhere)
+			}
 			switch state {
 			case "missing":
 				fmt.Fprintln(w, "\nThe referenced content is no longer there. The reference and its hash are kept.")
 				if r.Kind == "file" && r.Source.Head != "" && !r.Source.Dirty {
 					fmt.Fprintf(w, "If it was committed, it may be recoverable: git show %s:%s\n", short(r.Source.Head), r.Ref)
 				}
+			case "corrupt":
+				fmt.Fprintf(w, "\nThe kept snapshot is corrupt: the bytes in the artifact store (%s) no longer hash to the recorded sha256. They are not shown. If you still have the original file, `vhwb attach --copy` it again to repair the store.\n", s.Artifacts.Dir)
 			case "changed":
-				fmt.Fprintf(w, "\nThe file has changed since it was attached; what follows is its CURRENT content.\n\n%s", content)
+				fmt.Fprintf(w, "\nThe file has changed since it was attached; what follows is its CURRENT content, not the referenced bytes.\n\n%s", content)
 			case "unverified":
 			default:
 				fmt.Fprintf(w, "\n%s", content)

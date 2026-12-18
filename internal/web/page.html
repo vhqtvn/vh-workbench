@@ -85,7 +85,7 @@ code{font:13px ui-monospace,monospace;background:var(--card);border:1px solid va
 {{if $o.Candidates}}<h2>Candidates</h2><ul class="items">{{range $o.Candidates}}{{template "entry" (dict "P" $p "O" $o "E" .)}}{{end}}</ul>{{end}}
 
 {{if $o.Resources}}<h2>Material — open it yourself</h2><ul class="items">{{range $o.Resources}}
-<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a>{{.Ref}} <span class="tag {{if eq .State "ok"}}ok{{else if eq .State "missing"}}bad{{else}}old{{end}}">{{.State}}</span><span class="tag">{{.Kind}}</span><div class="mut">{{.Label}}{{if .Label}} · {{end}}{{.AddedBy}} · {{when .CreatedAt}}</div></li>{{end}}</ul>{{end}}
+<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a>{{.Ref}} <span class="tag {{if or (eq .State "ok") (eq .State "stored")}}ok{{else if eq .State "missing"}}bad{{else}}old{{end}}">{{.State}}</span><span class="tag">{{.Kind}}</span><div class="mut">{{.Label}}{{if .Label}} · {{end}}{{.AddedBy}} · {{when .CreatedAt}}</div></li>{{end}}</ul>{{end}}
 
 <h2>Assignments</h2><ul class="items">{{range $o.Assignments}}
 <li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a>→ {{.Participant}} <span class="tag">{{.Purpose}}</span>{{if .Stale}}<span class="tag old">for earlier objective r{{.IntentRev}}</span>{{else}}<span class="tag">r{{.IntentRev}}</span>{{end}}{{if .Awaiting}}<span class="tag old">awaiting report</span>{{end}}{{if ne .Status "open"}}<span class="tag">{{.Status}}</span>{{end}}

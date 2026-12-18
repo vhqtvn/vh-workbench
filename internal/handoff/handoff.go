@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/vhqtvn/vh-workbench/internal/artifact"
 	"github.com/vhqtvn/vh-workbench/internal/gitx"
 	"github.com/vhqtvn/vh-workbench/internal/store"
 	"github.com/vhqtvn/vh-workbench/internal/view"
@@ -391,8 +392,11 @@ func resources(o *view.Overview) []item {
 	var out []item
 	for _, r := range o.Resources {
 		state := ""
-		if r.State != "ok" {
+		if r.State != "ok" && r.State != "stored" {
 			state = " — " + strings.ToUpper(r.State)
+		}
+		if r.AttachedIn != "" {
+			state += " — attached in another checkout; the same path here may be a different file"
 		}
 		label := ""
 		if r.Label != "" {
@@ -487,6 +491,9 @@ func CreateWithManifest(s *workspace.Session, r Request) (store.Assignment, stri
 	}
 	opt := Options{Budget: r.Budget, PatchErr: patchErr, OutputTail: func(e store.Execution, n int) string {
 		b, err := s.Artifacts.Read(e.OutputSHA)
+		if errors.Is(err, artifact.ErrCorrupt) {
+			return "[vhwb: the captured output is corrupt in the artifact store; not included]\n"
+		}
 		if err != nil {
 			return ""
 		}

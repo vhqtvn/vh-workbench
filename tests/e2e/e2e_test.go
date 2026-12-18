@@ -192,7 +192,7 @@ func TestCompleteFlowAcrossProcesses(t *testing.T) {
 	}
 	final := e.ok("work", "show")
 	has(t, final, "X7  exit 0", "meant to check: fixture has 3 messages", "R4  [done] agent:impl on A2 (answers EARLIER objective r1",
-		"local:small-model on A5 (answers r2)", "A6  agent:reviewer has not reported", "artifact ok", "MY NOTES")
+		"local:small-model on A5 (answers r2)", "A6  agent:reviewer has not reported", "artifact stored", "MY NOTES")
 	if st := e.sh("git status --porcelain"); st != "" {
 		t.Fatalf("vhwb modified the repository:\n%s", st)
 	}

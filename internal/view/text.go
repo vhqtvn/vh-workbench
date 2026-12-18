@@ -196,10 +196,13 @@ func Text(o *Overview) string {
 		sec("MATERIAL  (vhwb show <id> prints the content)")
 		for _, r := range o.Resources {
 			state := r.State
-			if state != "ok" {
+			if state != "ok" && state != "stored" {
 				state = strings.ToUpper(state)
 			}
 			fmt.Fprintf(&b, " %s%s  %-8s %-10s %s  %s\n", mark(r.ID), r.ID, r.Kind, state, clip(r.Ref, 200), clip(r.Label, 200))
+			if r.AttachedIn != "" {
+				fmt.Fprintf(&b, "        attached in another checkout (%s); here the same path is a different file\n", clip(r.AttachedIn, 200))
+			}
 		}
 	}
 	if len(o.Notes) > 0 {

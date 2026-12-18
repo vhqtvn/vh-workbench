@@ -387,7 +387,11 @@ func content(sess *workspace.Session, id string) (b []byte, name string, err err
 		case "artifact":
 			b, err = sess.Artifacts.Read(res.SHA256)
 		case "file":
-			b, err = os.ReadFile(view.ResourcePath(sess, res))
+			var state string
+			state, b = view.OpenResource(sess, res)
+			if state == "missing" {
+				err = fmt.Errorf("%s: %s is missing", id, res.Ref)
+			}
 		default:
 			err = fmt.Errorf("%s is a link: %s", id, res.Ref)
 		}
@@ -485,7 +489,10 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		workID, d.Kind = res.WorkID, res.Kind
-		state := view.ResourceState(sess, res)
+		state, _ := view.OpenResource(sess, res)
+		if where := view.ResourceElsewhere(sess.Snapshot(), res); where != "" {
+			add("attached in", where+" (another checkout: the same path here is a different file)")
+		}
 		add("reference", res.Ref)
 		add("label", res.Label)
 		add("state", state)
@@ -495,6 +502,8 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		case res.Kind == "url":
 		case state == "missing":
 			d.Note = "The referenced content is no longer there. The reference and its hash are kept."
+		case state == "corrupt":
+			d.Note = "The kept snapshot is corrupt: its bytes no longer hash to the recorded sha256, so they are not shown."
 		default:
 			if state == "changed" {
 				d.Note = "The file has changed since it was attached; this is its current content."
