@@ -34,6 +34,10 @@ func Text(o *Overview) string {
 		fmt.Fprintf(&b, "* = new since you last marked this seen (%s): %d item(s)\n", when(o.Work.SeenAt), len(o.New))
 	}
 
+	if w := o.Withheld; w != nil {
+		fmt.Fprintf(&b, "\nWITHHELD for your independent %s: %d earlier report(s), %d hypothesis(es), %d proposal(s) — as in your package, so that your view is your own. The owner's view shows them.\n", w.For, w.Reports, w.Hypotheses, w.Proposals)
+	}
+
 	sec(fmt.Sprintf("OBJECTIVE  (r%d, %s, %s)", cur, o.Intent.Author, when(o.Intent.CreatedAt)))
 	b.WriteString(indent(o.Intent.Text, "  ") + "\n")
 	for i := len(o.History) - 1; i >= 1; i-- {

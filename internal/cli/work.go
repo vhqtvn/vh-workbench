@@ -104,9 +104,13 @@ func workShow(c *ctx, args []string) error {
 		return err
 	}
 	// Private notes are shown to the owner only.
-	o, err := view.Build(s, id, c.actor(s, "") == s.Config.Owner)
+	actor := c.actor(s, "")
+	o, err := view.Build(s, id, actor == s.Config.Owner)
 	if err != nil {
 		return err
+	}
+	if a, ok := independentOn(s, actor, id); ok {
+		o.WithholdInterpretations(a.ID)
 	}
 	if err := c.emit(o, func(w io.Writer) { fmt.Fprint(w, view.Text(o)) }); err != nil {
 		return err

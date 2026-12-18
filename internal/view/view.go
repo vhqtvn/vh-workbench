@@ -104,8 +104,43 @@ type Overview struct {
 	Attention   []string         `json:"attention"`
 	// New lists ids created since the owner last marked the work as seen.
 	New []string `json:"new_since_seen"`
+	// Withheld is set when this view is for an independent participant:
+	// earlier interpretations were left out, as in their package.
+	Withheld *Withheld `json:"withheld,omitempty"`
 
 	assignRev map[string]int
+}
+
+// Withheld counts what an independent participant's view leaves out.
+type Withheld struct {
+	For        string `json:"for_assignment"`
+	Reports    int    `json:"reports"`
+	Hypotheses int    `json:"hypotheses"`
+	Proposals  int    `json:"proposals"`
+}
+
+// WithholdInterpretations turns the overview into what the independent
+// participant of assignment forA may read: the same selection as their
+// package — no earlier reports, hypotheses or proposals, and no attention
+// line about them. The owner's own view is never built this way.
+func (o *Overview) WithholdInterpretations(forA string) {
+	o.Withheld = &Withheld{For: forA, Reports: len(o.Results), Hypotheses: len(o.Hypotheses), Proposals: len(o.Proposals)}
+	gone := map[string]bool{}
+	for _, r := range o.Results {
+		gone[r.ID] = true
+	}
+	for _, e := range append(append([]store.Entry{}, o.Hypotheses...), o.Proposals...) {
+		gone[e.ID] = true
+	}
+	o.Results, o.Hypotheses, o.Proposals = []ResultView{}, []store.Entry{}, []store.Entry{}
+	keep := o.Attention[:0]
+	for _, at := range o.Attention {
+		id, _, _ := strings.Cut(at, ":")
+		if !gone[id] {
+			keep = append(keep, at)
+		}
+	}
+	o.Attention = keep
 }
 
 // Attribution says which objective a record bears on. Something done for an

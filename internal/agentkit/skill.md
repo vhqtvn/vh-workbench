@@ -41,14 +41,20 @@ tell the owner; do not run `vhwb init` or `vhwb open` on your own.
 
 - You were given an assignment id (say `A7`): `vhwb show A7 --raw` prints the
   exact context package prepared for it. Then `vhwb check A7`.
+- You had one but lost it with your context: `vhwb guide` lists the open
+  assignments of `$VHWB_ACTOR` with their work and purpose. Resume yours with
+  `show --raw` and `check`; do not create a new one. With several, choose by
+  work and purpose — the current focus may be someone else's work.
 - You were not: `vhwb handoff W1 --to "$VHWB_ACTOR" --purpose continue` creates
-  an assignment for you and prints its package. Purposes: `implement`, `debug`,
+  a new assignment for you on W1 and prints its package. Purposes: `implement`, `debug`,
   `investigate`, `review`, `continue`. Use `--brief "..."` to state the bounded
   part you are taking.
 
 The package quotes the owner's objective and corrections verbatim. Everything
 else in it is selected, attributed material: earlier reports are claims by
-whoever wrote them, not established facts. Open the sources it points at
+whoever wrote them, not established facts. On an `investigate` or `review`
+assignment earlier conclusions are withheld, in the package and in what
+`vhwb work show` and `vhwb show` give you, until you report. Open the sources it points at
 (`vhwb show <id>`, the files, the commits) rather than relying on its wording.
 
 ## While you work

@@ -212,7 +212,15 @@ func capabilityItems() []discover.Item {
 // that purpose withholds. This is the same cooperative filtering as
 // `work show --as`, not isolation: anyone with the owner's shell account can
 // read the store directly.
-func workItems(s *workspace.Session, private, independent bool) ([]discover.Item, error) {
+func workItems(s *workspace.Session, private, independent bool, actor string) ([]discover.Item, error) {
+	mine := map[string]string{} // work id -> the actor's open assignment on it
+	if !private {
+		for _, a := range openAssignments(s, actor) {
+			if mine[a.WorkID] == "" {
+				mine[a.WorkID] = a.ID
+			}
+		}
+	}
 	works, err := s.Store.Works(true)
 	if err != nil {
 		return nil, err
@@ -228,7 +236,13 @@ func workItems(s *workspace.Session, private, independent bool) ([]discover.Item
 		if err != nil {
 			return nil, err
 		}
-		items = append(items, discover.Item{Kind: "work", ID: w.ID, Title: fmt.Sprintf("work %s (%s): %s", w.ID, w.Status, view.Clip(w.Title, 80)), Open: "vhwb work show " + w.ID,
+		open := "vhwb work show " + w.ID
+		if aid := mine[w.ID]; aid != "" {
+			// A participant reads their assignment first: its package is
+			// the selection made for them.
+			open = fmt.Sprintf("vhwb show %s --raw (your assignment on %s), then vhwb check %s", aid, w.ID, aid)
+		}
+		items = append(items, discover.Item{Kind: "work", ID: w.ID, Title: fmt.Sprintf("work %s (%s): %s", w.ID, w.Status, view.Clip(w.Title, 80)), Open: open,
 			Name: w.Title, Text: o.Intent.Text})
 		addE(o.Corrections, "correction")
 		addE(o.Decisions, "decision")
@@ -254,6 +268,57 @@ func workItems(s *workspace.Session, private, independent bool) ([]discover.Item
 		}
 	}
 	return items, nil
+}
+
+// independentOn returns the open independent (investigate or review)
+// assignment the actor holds on a work item, if any. While it is open, what
+// the CLI shows that actor about that work is what their package shows:
+// earlier reports, hypotheses and proposals are withheld. Cooperative only
+// (`--as owner` reads everything), like private notes.
+func independentOn(s *workspace.Session, actor, workID string) (store.Assignment, bool) {
+	if actor == s.Config.Owner {
+		return store.Assignment{}, false
+	}
+	as, err := s.Store.Assignments(workID)
+	if err != nil {
+		return store.Assignment{}, false
+	}
+	rs, _ := s.Store.Results(workID)
+	reported := map[string]bool{}
+	for _, r := range rs {
+		reported[r.AssignmentID] = true
+	}
+	for _, a := range as {
+		// Once they have reported, their view is on record: nothing to protect.
+		if a.Participant == actor && a.Status == "open" && handoff.Independent(a.Purpose) && !reported[a.ID] {
+			return a, true
+		}
+	}
+	return store.Assignment{}, false
+}
+
+// openAssignments are the actor's prepared assignments still awaiting a
+// report (open and not reported), oldest first.
+func openAssignments(s *workspace.Session, actor string) []store.Assignment {
+	var out []store.Assignment
+	as, _ := s.Store.Assignments("")
+	reported, loaded := map[string]bool{}, map[string]bool{}
+	for _, a := range as {
+		if a.Participant != actor || a.Status != "open" || a.PackageSHA == "" {
+			continue
+		}
+		if !loaded[a.WorkID] {
+			loaded[a.WorkID] = true
+			rs, _ := s.Store.Results(a.WorkID)
+			for _, r := range rs {
+				reported[r.AssignmentID] = true
+			}
+		}
+		if !reported[a.ID] {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 // independentFor decides whether a search must withhold earlier
@@ -310,7 +375,13 @@ func cmdFind(c *ctx, args []string) error {
 		// --for searches on behalf of that assignment's participant, who
 		// never sees private notes, whoever runs the command.
 		private := actor == s.Config.Owner && *forA == ""
-		wi, err := workItems(s, private, ind)
+		searcher := actor
+		if *forA != "" {
+			if a, err := s.Store.Assignment(store.NormID(*forA)); err == nil {
+				searcher = a.Participant
+			}
+		}
+		wi, err := workItems(s, private, ind, searcher)
 		if err != nil {
 			return err
 		}
@@ -548,17 +619,29 @@ func unknown(c *ctx, name string) error {
 	return usageErr("unknown command %q. Closest matches:%s\nOr describe what you want: vhwb find \"...\"", name, b.String())
 }
 
+type yourAssignment struct {
+	ID      string `json:"id"`
+	Work    string `json:"work_id"`
+	Title   string `json:"work_title"`
+	Purpose string `json:"purpose"`
+	Rev     int    `json:"objective_rev"`
+	Created string `json:"created_at"`
+}
+
 type guideState struct {
-	Workspace  string   `json:"workspace,omitempty"`
-	Project    string   `json:"project,omitempty"`
-	Actor      string   `json:"actor,omitempty"`
-	ActorSet   bool     `json:"actor_set"`
-	Yours      []string `json:"your_open_assignments,omitempty"`
-	Open       int      `json:"open_work"`
-	Attention  int      `json:"attention_items"`
-	Unbound    string   `json:"not_a_workspace,omitempty"`
-	NextSteps  []string `json:"next_steps"`
-	Limitation string   `json:"limitations"`
+	Workspace string   `json:"workspace,omitempty"`
+	Project   string   `json:"project,omitempty"`
+	Actor     string   `json:"actor,omitempty"`
+	ActorSet  bool     `json:"actor_set"`
+	Yours     []string `json:"your_open_assignments,omitempty"`
+	// YourWork says, per open assignment, which work and purpose it is:
+	// with several, the participant chooses; vhwb does not guess.
+	YourWork   []yourAssignment `json:"your_assignments,omitempty"`
+	Open       int              `json:"open_work"`
+	Attention  int              `json:"attention_items"`
+	Unbound    string           `json:"not_a_workspace,omitempty"`
+	NextSteps  []string         `json:"next_steps"`
+	Limitation string           `json:"limitations"`
 }
 
 func cmdGuide(c *ctx, args []string) error {
@@ -588,20 +671,37 @@ func cmdGuide(c *ctx, args []string) error {
 		for _, l := range lines {
 			st.Attention += len(l.Attention)
 		}
-		as, _ := s.Store.Assignments("")
-		for _, a := range as {
-			if a.Participant == st.Actor && a.Status == "open" && a.PackageSHA != "" {
-				st.Yours = append(st.Yours, a.ID)
+		for _, a := range openAssignments(s, st.Actor) {
+			st.Yours = append(st.Yours, a.ID)
+			title := ""
+			if w, err := s.Store.Work(a.WorkID); err == nil {
+				title = w.Title
 			}
+			st.YourWork = append(st.YourWork, yourAssignment{a.ID, a.WorkID, title, a.Purpose, a.IntentRev, a.CreatedAt})
 		}
 		if !st.ActorSet {
 			st.NextSteps = append(st.NextSteps, "If you are an agent: export VHWB_ACTOR=agent:<name> so what you record is attributed to you (you are acting as the owner now).")
 		}
-		for _, id := range st.Yours {
-			st.NextSteps = append(st.NextSteps, fmt.Sprintf("You have assignment %s: `vhwb show %s --raw` is its package, then `vhwb check %s`.", id, id, id))
+		switch len(st.YourWork) {
+		case 0:
+		case 1:
+			y := st.YourWork[0]
+			st.NextSteps = append(st.NextSteps, fmt.Sprintf("You have assignment %s (%s on %s %q): `vhwb show %s --raw` is its package, then `vhwb check %s`. After losing context, resume it this way rather than starting a new assignment.", y.ID, y.Purpose, y.Work, view.Clip(y.Title, 60), y.ID, y.ID))
+		default:
+			var l []string
+			for _, y := range st.YourWork {
+				l = append(l, fmt.Sprintf("%s (%s on %s %q, %s)", y.ID, y.Purpose, y.Work, view.Clip(y.Title, 40), y.Created))
+			}
+			st.NextSteps = append(st.NextSteps, fmt.Sprintf("You have %d open assignments: %s. vhwb does not choose for you: pick the one you were working on, then `vhwb show A --raw` and `vhwb check A`.", len(l), strings.Join(l, "; ")))
 		}
 		st.NextSteps = append(st.NextSteps, "vhwb status — the open work here; `vhwb work show W` for one item in full.")
-		st.NextSteps = append(st.NextSteps, "Resuming work after a session ran out of context? `vhwb handoff --to \"$VHWB_ACTOR\" --purpose continue` gives you a package of where things stand.")
+		if len(st.YourWork) == 0 {
+			target := "W"
+			if w, _, err := c.workArg(s, nil); err == nil {
+				target = w
+			}
+			st.NextSteps = append(st.NextSteps, fmt.Sprintf("Resuming work after a session ran out of context, with no assignment? `vhwb handoff %s --to \"$VHWB_ACTOR\" --purpose continue` creates a NEW assignment on %s with a package of where things stand; name the work you mean.", target, target))
+		}
 		if st.Attention > 0 {
 			st.NextSteps = append(st.NextSteps, fmt.Sprintf("%d item(s) may need the owner; `vhwb work show` lists them under MAY NEED YOU.", st.Attention))
 		}

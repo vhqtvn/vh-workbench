@@ -268,6 +268,13 @@ func cmdAttach(c *ctx, args []string) error {
 	})
 }
 
+// withheldErr: an independent participant asked for an earlier
+// interpretation. Unlike a private note its existence is no secret (the
+// package counts them), so this says why rather than "not found".
+func withheldErr(id string, a store.Assignment) error {
+	return &exitError{code: 1, err: fmt.Errorf("%s is withheld from you while %s (%s) is open: an independent %s should not start from earlier conclusions. Report first; the owner can show it to you", id, a.ID, a.Purpose, a.Purpose)}
+}
+
 func cmdShow(c *ctx, args []string) error {
 	fs := c.flags("show")
 	raw := fs.Bool("raw", false, "print only the content (package text, captured output, file bytes)")
@@ -326,6 +333,9 @@ func cmdShow(c *ctx, args []string) error {
 		r, err := s.Store.Result(id)
 		if err != nil {
 			return err
+		}
+		if a, ok := independentOn(s, c.actor(s, ""), r.WorkID); ok && r.AssignmentID != a.ID {
+			return withheldErr(id, a)
 		}
 		if *raw {
 			fmt.Fprintln(c.out, r.Body)
@@ -422,6 +432,9 @@ func cmdShow(c *ctx, args []string) error {
 		e, err := s.Store.Entry(id)
 		if err != nil {
 			return err
+		}
+		if a, ok := independentOn(s, c.actor(s, ""), e.WorkID); ok && (e.Kind == "hypothesis" || e.Kind == "proposal") && e.AssignmentID != a.ID {
+			return withheldErr(id, a)
 		}
 		if e.Private && c.actor(s, "") != s.Config.Owner {
 			// The same answer as for an id that does not exist: a refusal
