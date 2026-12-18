@@ -198,13 +198,13 @@ func cmdCheck(c *ctx, args []string) error {
 			fmt.Fprintf(w, "THIS ASSIGNMENT WAS WITHDRAWN by the owner%s.\nThe owner has stopped waiting for a report on it. That stops nothing that is running: if you are still working on it, stop, unless the owner tells you otherwise. A report sent anyway is kept, not treated as answering current work.\n\n", note)
 		}
 		if !r.ObjectiveChanged {
-			fmt.Fprintf(w, "OBJECTIVE UNCHANGED (r%d):\n%s\n", r.Current.Rev, indentText(r.Current.Text))
+			fmt.Fprintf(w, "OBJECTIVE UNCHANGED (r%d, %s):\n%s\n", r.Current.Rev, handoff.RecordedBy(r.Current.Author, s.Config.Owner), indentText(r.Current.Text))
 		} else {
 			fmt.Fprintf(w, "THE OBJECTIVE HAS CHANGED: r%d -> r%d. Read this before doing more work.\n", a.IntentRev, r.Current.Rev)
 			for _, h := range r.Revisions {
 				fmt.Fprintf(w, "\n  r%d by %s at %s\n  reason: %s\n", h.Rev, h.Author, h.CreatedAt, orDash(h.Reason))
 			}
-			fmt.Fprintf(w, "\nCurrent objective (r%d):\n%s\n", r.Current.Rev, indentText(r.Current.Text))
+			fmt.Fprintf(w, "\nCurrent objective (r%d, %s):\n%s\n", r.Current.Rev, handoff.RecordedBy(r.Current.Author, s.Config.Owner), indentText(r.Current.Text))
 			fmt.Fprintf(w, "\nWork already done under r%d is still worth reporting: `vhwb report %s` records it against r%d, and the owner decides how it bears on r%d. Do not present it as satisfying r%d.\n",
 				a.IntentRev, a.ID, a.IntentRev, r.Current.Rev, r.Current.Rev)
 		}

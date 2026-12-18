@@ -39,6 +39,9 @@ type Options struct {
 	References []string
 	// PatchErr: the working tree was dirty and its diff could not be kept.
 	PatchErr error
+	// Owner is the project owner's actor name: an objective recorded under
+	// it is labelled as the owner's; any other author is named as such.
+	Owner string
 }
 
 type item struct {
@@ -50,6 +53,21 @@ type section struct {
 	title string
 	items []item
 	hint  string // how to get it when omitted; "" means it is never left out
+}
+
+// RecordedBy says who recorded an objective revision. Who recorded it is
+// what the workbench knows; it does not certify who first said the words or
+// agreed to them. Only an objective recorded under the owner's name is
+// called the owner's.
+func RecordedBy(author, owner string) string {
+	switch {
+	case author == "":
+		return "no author was recorded"
+	case owner != "" && author == owner:
+		return "recorded by the owner (" + view.LineSafe(author) + ")"
+	default:
+		return "recorded by " + view.LineSafe(author) + ", not by the owner"
+	}
 }
 
 // Build renders the package for assignment a from an overview that was built
@@ -71,7 +89,7 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 	fmt.Fprintf(&b, "# Assignment %s — %s (%s)\n\n", a.ID, w.Title, w.ID)
 	fmt.Fprintf(&b, "You are `%s`. Purpose: **%s** — %s.\nProject: %s. Prepared %s by %s.\n\n", a.Participant, a.Purpose, Purposes[a.Purpose], o.ProjectName, a.CreatedAt, a.CreatedBy)
 
-	fmt.Fprintf(&b, "## Objective (revision r%d — verbatim from the owner)\n\n%s\n\n", o.Intent.Rev, o.Intent.Text)
+	fmt.Fprintf(&b, "## Objective (revision r%d — %s, quoted as recorded)\n\n%s\n\n", o.Intent.Rev, RecordedBy(o.Intent.Author, opt.Owner), o.Intent.Text)
 	if len(o.History) > 1 {
 		b.WriteString("The objective has changed before. Earlier wording is history, not instruction:\n\n")
 		for i := 1; i < len(o.History); i++ {
@@ -518,7 +536,7 @@ func CreateWithManifest(s *workspace.Session, r Request) (store.Assignment, stri
 			}
 		}
 	}
-	opt := Options{Budget: r.Budget, PatchErr: patchErr, OutputTail: func(e store.Execution, n int) string {
+	opt := Options{Budget: r.Budget, PatchErr: patchErr, Owner: s.Config.Owner, OutputTail: func(e store.Execution, n int) string {
 		b, err := s.Artifacts.Read(e.OutputSHA)
 		if errors.Is(err, artifact.ErrCorrupt) {
 			return "[vhwb: the captured output is corrupt in the artifact store; not included]\n"

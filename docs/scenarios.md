@@ -68,3 +68,4 @@ All in `internal/cli/*_test.go` unless noted.
 | A destination is never dropped: a work id and an assignment on another item, or extra words before `--`, are refused before anything runs or an id is taken | `TestContradictoryDestinationsAreRefusedBeforeRunning` |
 | A run's criterion is stored as written (inner spacing kept); displays escape line breaks | `TestACriterionIsKeptAsWritten` |
 | A file edited or removed after a run, if the run read it, is listed with the digest it read and whether it is gone now | `TestAChangedInputSaysWhatTheRunRead` |
+| A package and `check` say who recorded the objective revision; only one recorded by the owner is called the owner's; a missing author is said | `TestThePackageSaysWhoRecordedTheObjective` |

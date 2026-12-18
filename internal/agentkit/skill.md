@@ -50,7 +50,9 @@ tell the owner; do not run `vhwb init` or `vhwb open` on your own.
   `investigate`, `review`, `continue`. Use `--brief "..."` to state the bounded
   part you are taking.
 
-The package quotes the owner's objective and corrections verbatim. Everything
+The package quotes the objective as recorded, saying who recorded it (an
+objective recorded by another participant is not the owner's word), and the
+owner's corrections verbatim. Everything
 else in it is selected, attributed material: earlier reports are claims by
 whoever wrote them, not established facts. On an `investigate` or `review`
 assignment earlier conclusions are withheld, in the package and in what
