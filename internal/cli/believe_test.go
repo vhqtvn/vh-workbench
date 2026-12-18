@@ -421,3 +421,25 @@ func TestShowAssignmentAndRunSayWhatCameSince(t *testing.T) {
 		t.Fatalf("reviewer: work show and show X3 disagree on N4:\n%s\n----\n%s", ws, x)
 	}
 }
+
+// show A and the web assignment page also say when corrections changed after
+// the package was prepared; the package lists the correction as it was.
+func TestAnAssignmentSaysCorrectionsChangedSince(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	e.ok(dir, "correct", "never change the wire format")              // N2
+	e.ok(dir, "handoff", "--to", "agent:c", "--purpose", "implement") // A3
+	pkg := e.ok(dir, "show", "A3", "--raw")
+	e.ok(dir, "correct", "--withdraw", "N2", "the format is ours now") // N4
+	e.ok(dir, "correct", "keep v1 clients")                            // N5
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	mustContain(t, e.ok(dir, "show", "A3"), "since: correction N2 withdrawn by N4 (vhwb check A3)", "since: new correction N5")
+	if e.ok(dir, "show", "A3", "--raw") != pkg {
+		t.Fatal("package changed")
+	}
+	t.Setenv("VHWB_ACTOR", "")
+	pid := regexp.MustCompile(`\bp-[0-9a-f]{10}\b`).FindString(e.ok(dir, "projects", "--json"))
+	rec := httptest.NewRecorder()
+	web.New(home.Home{Root: e.home}, nil).Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/p/"+pid+"/i/A3", nil))
+	mustContain(t, html.UnescapeString(rec.Body.String()), "correction N2 withdrawn by N4")
+}

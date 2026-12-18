@@ -460,6 +460,9 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		add("status", a.Status+" "+a.CloseNote)
 		add("prepared", a.CreatedAt+" by "+a.CreatedBy)
 		add("give the participant", "vhwb show "+a.ID+" --raw")
+		for _, l := range view.AssignmentSince(sess.Store, a).Lines {
+			add("since then", l)
+		}
 		text("The package that was handed over")
 	case 'R':
 		res, err := sess.Store.Result(id)

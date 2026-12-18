@@ -97,3 +97,64 @@ func (o *Overview) DecisionOn(id string) string {
 	}
 	return ""
 }
+
+// Since is what was recorded after an item that bears on it: one line each,
+// and the facts behind them for JSON.
+type Since struct {
+	Lines        []string      `json:"lines"`
+	ObjectiveNow int           `json:"objective_now,omitempty"`
+	Reports      []string      `json:"reports,omitempty"`
+	Corrections  []string      `json:"corrections_changed,omitempty"`
+	WorkStatus   string        `json:"work_status,omitempty"`
+	Changed      []string      `json:"changed_since,omitempty"`
+	About        []store.Entry `json:"recorded_about,omitempty"`
+}
+
+// AssignmentSince is what came after a package was prepared: the objective
+// moved, corrections added, replaced or withdrawn, reports, a withdrawal, the
+// work item stopped. The package itself is not changed by any of it.
+func AssignmentSince(st *store.Store, a store.Assignment) Since {
+	v := Since{Lines: []string{}}
+	if in, err := st.CurrentIntent(a.WorkID); err == nil {
+		v.ObjectiveNow = in.Rev
+		if in.Rev != a.IntentRev {
+			v.Lines = append(v.Lines, fmt.Sprintf("the objective is now r%d (this was prepared under r%d; vhwb check %s)", in.Rev, a.IntentRev, a.ID))
+		}
+	}
+	es, _ := st.Entries(a.WorkID)
+	for _, e := range es {
+		if store.IDNum(e.ID) <= a.AsOf || e.Private {
+			continue
+		}
+		switch {
+		case e.Kind == "correction" && e.Ends != "":
+			v.Corrections = append(v.Corrections, e.ID)
+			v.Lines = append(v.Lines, fmt.Sprintf("correction %s replaces %s (vhwb check %s)", e.ID, e.Ends, a.ID))
+		case e.Kind == "correction":
+			v.Corrections = append(v.Corrections, e.ID)
+			v.Lines = append(v.Lines, fmt.Sprintf("new correction %s (vhwb check %s)", e.ID, a.ID))
+		case e.Kind == "retraction":
+			v.Corrections = append(v.Corrections, e.ID)
+			v.Lines = append(v.Lines, fmt.Sprintf("correction %s withdrawn by %s (vhwb check %s)", e.Ends, e.ID, a.ID))
+		}
+	}
+	rs, _ := st.Results(a.WorkID)
+	for _, r := range rs {
+		if r.AssignmentID == a.ID {
+			v.Reports = append(v.Reports, r.ID)
+			v.Lines = append(v.Lines, fmt.Sprintf("reported in %s [%s] (vhwb show %s)", r.ID, r.Status, r.ID))
+		}
+	}
+	if a.Status == "withdrawn" {
+		note := a.CloseNote
+		if note == "" {
+			note = "-"
+		}
+		v.Lines = append(v.Lines, "withdrawn by the owner — "+Clip(note, 200))
+	}
+	if w, err := st.Work(a.WorkID); err == nil && (w.Status == "parked" || w.Status == "closed") {
+		v.WorkStatus = w.Status
+		v.Lines = append(v.Lines, fmt.Sprintf("the work item %s is %s", w.ID, w.Status))
+	}
+	return v
+}

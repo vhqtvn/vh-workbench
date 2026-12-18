@@ -686,7 +686,7 @@ func showItem(c *ctx, args []string) error {
 		}
 		// The package is what was handed over and stays so; what was recorded
 		// since goes next to it.
-		since := assignmentSince(s, a)
+		since := view.AssignmentSince(s.Store, a)
 		return c.emit(map[string]any{"assignment": a, "package": string(b), "since": since}, func(w io.Writer) {
 			fmt.Fprintf(w, "%s -> %s  %s  objective r%d  source %s  [%s]  by %s at %s\n", a.ID, a.Participant, a.Purpose, a.IntentRev, a.Source.Short(), a.Status, a.CreatedBy, a.CreatedAt)
 			for _, l := range since.Lines {
@@ -929,46 +929,10 @@ func entryAttribution(s *workspace.Session, e store.Entry) string {
 	return view.Attribution(e.IntentRev, e.AssignmentID, assignmentRev(s, e.AssignmentID))
 }
 
-// itemSince is what was recorded after an item that bears on it, for show:
-// one line each, and the facts behind them for JSON.
-type itemSince struct {
-	Lines        []string      `json:"lines"`
-	ObjectiveNow int           `json:"objective_now,omitempty"`
-	Reports      []string      `json:"reports,omitempty"`
-	WorkStatus   string        `json:"work_status,omitempty"`
-	Changed      []string      `json:"changed_since,omitempty"`
-	About        []store.Entry `json:"recorded_about,omitempty"`
-}
-
-func assignmentSince(s *workspace.Session, a store.Assignment) itemSince {
-	v := itemSince{Lines: []string{}}
-	if in, err := s.Store.CurrentIntent(a.WorkID); err == nil {
-		v.ObjectiveNow = in.Rev
-		if in.Rev != a.IntentRev {
-			v.Lines = append(v.Lines, fmt.Sprintf("the objective is now r%d (this was prepared under r%d; vhwb check %s)", in.Rev, a.IntentRev, a.ID))
-		}
-	}
-	rs, _ := s.Store.Results(a.WorkID)
-	for _, r := range rs {
-		if r.AssignmentID == a.ID {
-			v.Reports = append(v.Reports, r.ID)
-			v.Lines = append(v.Lines, fmt.Sprintf("reported in %s [%s] (vhwb show %s)", r.ID, r.Status, r.ID))
-		}
-	}
-	if a.Status == "withdrawn" {
-		v.Lines = append(v.Lines, "withdrawn by the owner — "+view.Clip(orDash(a.CloseNote), 200))
-	}
-	if w, err := s.Store.Work(a.WorkID); err == nil && (w.Status == "parked" || w.Status == "closed") {
-		v.WorkStatus = w.Status
-		v.Lines = append(v.Lines, fmt.Sprintf("the work item %s is %s", w.ID, w.Status))
-	}
-	return v
-}
-
 // runSince reads the run as work show does (the same withholding for an
 // independent participant) and keeps what bears on it now.
-func (c *ctx) runSince(s *workspace.Session, e store.Execution) itemSince {
-	v := itemSince{Lines: []string{}}
+func (c *ctx) runSince(s *workspace.Session, e store.Execution) view.Since {
+	v := view.Since{Lines: []string{}}
 	actor := c.actor(s, "")
 	o, err := view.Build(s, e.WorkID, actor == s.Config.Owner)
 	if err != nil {
