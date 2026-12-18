@@ -201,7 +201,7 @@ func (s *Store) Revise(workID string, base int, text, reason, actor string) (Int
 // Entry kinds. A note is the owner's private thought; a correction is the
 // owner speaking to every future participant; the rest are attributed claims
 // or choices.
-var EntryKinds = []string{"note", "correction", "observation", "hypothesis", "proposal", "decision", "candidate", "outcome", "retraction"}
+var EntryKinds = []string{"note", "correction", "observation", "hypothesis", "proposal", "decision", "candidate", "outcome", "retraction", "share"}
 
 // A correction with `ends` set replaces that correction; a retraction
 // (`ends`, body = the reason) withdraws it. Either way the earlier

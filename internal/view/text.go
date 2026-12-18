@@ -105,6 +105,7 @@ func Text(o *Overview) string {
 			line += fmt.Sprintf("\n        meant to check: %s", clip(e.Criterion, 200))
 		}
 		line += fmt.Sprintf("\n        %s, by %s, %s; %s", e.Attribution, e.Actor, when(e.RequestedAt), src)
+		line += runNotes(e)
 		if e.State == "finished" {
 			est = append(est, line)
 			currentRuns++
@@ -209,6 +210,18 @@ func Text(o *Overview) string {
 			}
 		}
 	}
+	if len(o.Tries) > 0 {
+		sec("MY TRIES  (private runs: never put into a handoff; `vhwb share X` hands one over)")
+		for _, e := range o.Tries {
+			fmt.Fprintf(&b, " %s%s  %-7s `%s`  %s, %s\n", mark(e.ID), e.ID, e.Outcome, clip(strings.Join(e.Argv, " "), 70), e.Attribution, when(e.RequestedAt))
+			if e.Criterion != "" {
+				fmt.Fprintf(&b, "        meant to check: %s\n", clip(e.Criterion, 200))
+			}
+			if n := runNotes(e); n != "" {
+				b.WriteString(strings.TrimPrefix(n, "\n") + "\n")
+			}
+		}
+	}
 	if len(o.Notes) > 0 {
 		sec("MY NOTES  (private: never put into a handoff)")
 		for _, e := range o.Notes {
@@ -219,5 +232,17 @@ func Text(o *Overview) string {
 	fmt.Fprintf(&b, "  vhwb show <id>                               open any item above in full\n")
 	fmt.Fprintf(&b, "  vhwb handoff %s --to <who> --purpose continue   prepare a context package\n", o.Work.ID)
 	fmt.Fprintf(&b, "  vhwb revise %s --base %d --reason \"...\" \"...\"     change the objective\n", o.Work.ID, cur)
+	return b.String()
+}
+
+// runNotes: how a run was shared and judged since, one line each.
+func runNotes(e ExecView) string {
+	var b strings.Builder
+	if e.SharedBy != "" {
+		fmt.Fprintf(&b, "\n        shared by the owner (%s); it was a private try", e.SharedBy)
+	}
+	for _, x := range e.About {
+		fmt.Fprintf(&b, "\n        %s %s by %s: %s", x.ID, x.Kind, x.Author, clip(x.Body, 160))
+	}
 	return b.String()
 }

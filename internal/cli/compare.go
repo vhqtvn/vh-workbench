@@ -131,8 +131,63 @@ func runSide(c *ctx, s *workspace.Session, id string) (view.RunSide, error) {
 	return side, nil
 }
 
-// mayRead: the read rules for a run that every command applies (see
-// private runs). Kept as one function so compare, show and find agree.
+// mayRead is the read rule for a run, applied by show, compare and
+// run --stdin-from alike: an owner's private try that was not shared is,
+// to anyone else, an id that does not exist (as for a private note).
 func (c *ctx) mayRead(s *workspace.Session, e store.Execution) error {
-	return nil
+	if !e.Private || c.actor(s, "") == s.Config.Owner || sharedRun(s, e) != "" {
+		return nil
+	}
+	return fmt.Errorf("execution %s: %w", e.ID, store.ErrNotFound)
+}
+
+// sharedRun returns the share entry that handed a private try over, or "".
+func sharedRun(s *workspace.Session, e store.Execution) string {
+	es, _ := s.Store.Entries(e.WorkID)
+	for _, x := range es {
+		if x.Kind == "share" && x.ReID == e.ID {
+			return x.ID
+		}
+	}
+	return ""
+}
+
+func cmdShare(c *ctx, args []string) error {
+	fs := c.flags("share")
+	msg := fs.String("m", "", "why you are handing it over (shown with it)")
+	pos, _, err := c.parse(args)
+	if err != nil {
+		return err
+	}
+	if len(pos) != 1 || !isID(pos[0], "X") {
+		return usageErr("usage: vhwb share X -m \"why\"   (a private try of yours, from `vhwb work show`)")
+	}
+	s, err := c.session()
+	if err != nil {
+		return err
+	}
+	if err := c.ownerOnly(s, "Sharing a private try", ""); err != nil {
+		return err
+	}
+	e, err := s.Store.Execution(store.NormID(pos[0]))
+	if err != nil {
+		return err
+	}
+	if !e.Private {
+		return fmt.Errorf("%s is not a private try: participants can already see it", e.ID)
+	}
+	if id := sharedRun(s, e); id != "" {
+		return fmt.Errorf("%s was already shared (%s)", e.ID, id)
+	}
+	body := strings.Join(strings.Fields(*msg), " ")
+	if body == "" {
+		body = "shared " + e.ID
+	}
+	x, err := s.Store.AddEntry(store.Entry{WorkID: e.WorkID, Kind: "share", ReID: e.ID, Author: c.actor(s, ""), Body: body})
+	if err != nil {
+		return err
+	}
+	return c.emit(x, func(w io.Writer) {
+		fmt.Fprintf(w, "%s  %s shared on %s: from now on it is evidence like any other run, in work show, find and every later package. Packages already handed over are not changed; participants already working do not see it until they look.\n", x.ID, e.ID, e.WorkID)
+	})
 }

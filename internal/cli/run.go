@@ -99,6 +99,7 @@ func cmdRun(c *ctx, args []string) error {
 	var inputs multiFlag
 	fs.Var(&inputs, "input", "a file this run is about; its hash is recorded (repeatable)")
 	quiet := fs.Bool("quiet", false, "do not echo the command's output")
+	private := fs.Bool("private", false, "owner only: a private try, kept like a private note (never handed off) until `vhwb share X`")
 	stdinFrom := fs.String("stdin-from", "", "feed the stored output of run X to the command (judge old output under a new criterion; nothing is re-run)")
 	pos, argv, err := c.parse(args)
 	if err != nil {
@@ -115,7 +116,15 @@ func cmdRun(c *ctx, args []string) error {
 	if err != nil {
 		return err
 	}
-	e := store.Execution{WorkID: workID, AssignmentID: assignID, Argv: argv, Cwd: c.cwd(), Criterion: strings.Join(strings.Fields(*checks), " "), Source: s.Snapshot(), Actor: c.actor(s, fallback)}
+	e := store.Execution{WorkID: workID, AssignmentID: assignID, Argv: argv, Cwd: c.cwd(), Criterion: strings.Join(strings.Fields(*checks), " "), Source: s.Snapshot(), Actor: c.actor(s, fallback), Private: *private}
+	if *private {
+		if err := c.ownerOnly(s, "A private try", "Your runs are evidence for your assignment; run without --private."); err != nil {
+			return err
+		}
+		if assignID != "" {
+			return usageErr("--private and --for: a private try belongs to no assignment")
+		}
+	}
 	c.warnContinuity(s, e.Source)
 	for _, in := range inputs {
 		p := c.abs(in)
@@ -231,6 +240,9 @@ func cmdRun(c *ctx, args []string) error {
 	c.exit = exit
 	return c.emit(e, func(w io.Writer) {
 		fmt.Fprintf(c.errw, "-- %s: exit %d, %d bytes of output kept, source %s. Open: vhwb show %s\n", e.ID, exit, size, e.Source.Short(), e.ID)
+		if e.Private {
+			fmt.Fprintf(c.errw, "-- %s is your private try: no package or participant sees it. To hand it over: vhwb share %s -m \"why\"\n", e.ID, e.ID)
+		}
 		if arev := assignmentRev(s, e.AssignmentID); arev != 0 && arev != e.IntentRev {
 			fmt.Fprintf(c.errw, "-- recorded %s (vhwb check %s)\n", view.Attribution(e.IntentRev, e.AssignmentID, arev), e.AssignmentID)
 		}
@@ -385,6 +397,9 @@ func cmdShow(c *ctx, args []string) error {
 	case 'X':
 		e, err := s.Store.Execution(id)
 		if err != nil {
+			return err
+		}
+		if err := c.mayRead(s, e); err != nil {
 			return err
 		}
 		var out []byte

@@ -156,7 +156,7 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 	decisions := entries(o.Decisions, 400)
 	candidates := entries(o.Candidates, 400)
 	material := resources(o)
-	execs := executions(o, a.Purpose == "debug", opt)
+	execs := executions(o, a.Purpose == "debug", ind, opt)
 	observed := entries(o.Observed, 300)
 	results := results(o)
 	open := append(entries(o.Hypotheses, 300), entries(o.Proposals, 300)...)
@@ -364,7 +364,7 @@ func results(o *view.Overview) []item {
 	return out
 }
 
-func executions(o *view.Overview, tails bool, opt Options) []item {
+func executions(o *view.Overview, tails, ind bool, opt Options) []item {
 	var out []item
 	for _, e := range o.Executions {
 		var b strings.Builder
@@ -383,6 +383,15 @@ func executions(o *view.Overview, tails bool, opt Options) []item {
 			fmt.Fprintf(&b, "; input %s sha256:%s", view.Clip(in.Path, 200), short(in.SHA256))
 		}
 		fmt.Fprintf(&b, "; output: `vhwb show %s`\n", e.ID)
+		if e.SharedBy != "" {
+			fmt.Fprintf(&b, "  shared by the owner (%s) from their own tries\n", e.SharedBy)
+		}
+		for _, x := range e.About {
+			if ind && (x.Kind == "hypothesis" || x.Kind == "proposal") {
+				continue
+			}
+			fmt.Fprintf(&b, "  %s %s by %s on %s: %s\n", x.ID, x.Kind, x.Author, e.ID, view.Clip(x.Body, 300))
+		}
 		failed := e.ExitCode != nil && *e.ExitCode != 0
 		if tails && failed && opt.OutputTail != nil {
 			if t := opt.OutputTail(e.Execution, 1500); t != "" {

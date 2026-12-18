@@ -32,6 +32,8 @@ type Execution struct {
 	OutputSize   int64         `json:"output_size,omitempty"`
 	Source       gitx.Snapshot `json:"source"`
 	Actor        string        `json:"actor"`
+	// Private: an owner's try, kept like a private note until shared.
+	Private bool `json:"private,omitempty"`
 	// IntentRev is the objective current when the run was requested. For a
 	// run made for an assignment that is not what the run was meant to serve:
 	// the assignment's own revision is (see view.Attribution).
@@ -81,8 +83,8 @@ func (s *Store) RequestExecution(e Execution) (Execution, error) {
 		if e.Inputs == nil {
 			e.Inputs = []Input{}
 		}
-		_, err = tx.Exec(`INSERT INTO execution(id,work_id,assignment_id,argv,cwd,criterion,inputs,state,source,actor,intent_rev,requested_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-			e.ID, e.WorkID, nullStr(e.AssignmentID), js(e.Argv), e.Cwd, e.Criterion, js(e.Inputs), e.State, js(e.Source), e.Actor, e.IntentRev, e.RequestedAt)
+		_, err = tx.Exec(`INSERT INTO execution(id,work_id,assignment_id,argv,cwd,criterion,inputs,state,source,actor,intent_rev,requested_at,private) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			e.ID, e.WorkID, nullStr(e.AssignmentID), js(e.Argv), e.Cwd, e.Criterion, js(e.Inputs), e.State, js(e.Source), e.Actor, e.IntentRev, e.RequestedAt, e.Private)
 		return err
 	})
 	return e, err
@@ -98,13 +100,13 @@ func (s *Store) FinishExecution(id string, exit int, outputSHA string, outputSiz
 	return err
 }
 
-const execCols = `id,work_id,COALESCE(assignment_id,''),argv,cwd,criterion,inputs,state,exit_code,output_sha,output_size,source,actor,intent_rev,requested_at,COALESCE(started_at,''),COALESCE(finished_at,'')`
+const execCols = `id,work_id,COALESCE(assignment_id,''),argv,cwd,criterion,inputs,state,exit_code,output_sha,output_size,source,actor,intent_rev,requested_at,COALESCE(started_at,''),COALESCE(finished_at,''),private`
 
 func scanExec(r interface{ Scan(...any) error }) (Execution, error) {
 	var e Execution
 	var argv, inputs, src string
 	var exit sql.NullInt64
-	if err := r.Scan(&e.ID, &e.WorkID, &e.AssignmentID, &argv, &e.Cwd, &e.Criterion, &inputs, &e.State, &exit, &e.OutputSHA, &e.OutputSize, &src, &e.Actor, &e.IntentRev, &e.RequestedAt, &e.StartedAt, &e.FinishedAt); err != nil {
+	if err := r.Scan(&e.ID, &e.WorkID, &e.AssignmentID, &argv, &e.Cwd, &e.Criterion, &inputs, &e.State, &exit, &e.OutputSHA, &e.OutputSize, &src, &e.Actor, &e.IntentRev, &e.RequestedAt, &e.StartedAt, &e.FinishedAt, &e.Private); err != nil {
 		return e, err
 	}
 	if exit.Valid {

@@ -191,6 +191,9 @@ func addEntry(c *ctx, name, kind string, args []string) error {
 		}
 		kind, pos = pos[0], pos[1:]
 	}
+	if kind == "share" {
+		return usageErr("to hand over a private try use `vhwb share X`")
+	}
 	s, err := c.session()
 	if err != nil {
 		return err

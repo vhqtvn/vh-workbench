@@ -95,6 +95,9 @@ code{font:13px ui-monospace,monospace;background:var(--card);border:1px solid va
 <textarea name="text" rows="2" placeholder="the bounded part you want from them (optional)"></textarea><button>create assignment</button>
 <div class="mut">investigate and review withhold earlier interpretations. Your notes are never included.</div></form></details>
 
+{{if $o.Tries}}<h2>Your tries — private runs, never handed off until you share one</h2><ul class="items">{{range $o.Tries}}<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a><span class="tag {{if eq .Outcome "exit 0"}}ok{{else}}bad{{end}}">{{.Outcome}}</span>
+<div class="pre">{{join .Argv}}</div><div class="mut">{{if .Criterion}}meant to check: {{.Criterion}} · {{end}}{{.Attribution}} · {{when .RequestedAt}} · share: vhwb share {{.ID}}</div></li>{{end}}</ul>{{end}}
+
 <h2>What you were thinking — private, never handed off</h2><ul class="items">{{range $o.Notes}}{{template "entry" (dict "P" $p "O" $o "E" .)}}{{end}}</ul>
 <form method="post" action="{{$p}}/w/{{$o.Work.ID}}/act"><input type="hidden" name="token" value="{{.Token}}">
 <textarea name="text" rows="3" placeholder="A thought, an observation, a correction…"></textarea>

@@ -61,6 +61,11 @@ type ExecView struct {
 	AssignmentRev int `json:"assignment_objective_rev,omitempty"`
 	// Attribution is the one-line reading of the two revisions.
 	Attribution string `json:"attribution"`
+	// SharedBy: the share entry that made an owner's private try visible.
+	SharedBy string `json:"shared_by,omitempty"`
+	// About: entries recorded with --re this run that this view may show —
+	// how someone has since judged it.
+	About []store.Entry `json:"recorded_about,omitempty"`
 }
 
 // Ended is a correction that is no longer in force, and what ended it.
@@ -100,8 +105,10 @@ type Overview struct {
 	Assignments []AssignmentView `json:"assignments"`
 	Results     []ResultView     `json:"results"`
 	Executions  []ExecView       `json:"executions"`
-	Resources   []ResourceView   `json:"resources"`
-	Attention   []string         `json:"attention"`
+	// Tries: the owner's private runs not shared; only in the owner's view.
+	Tries     []ExecView     `json:"private_tries,omitempty"`
+	Resources []ResourceView `json:"resources"`
+	Attention []string       `json:"attention"`
 	// New lists ids created since the owner last marked the work as seen.
 	New []string `json:"new_since_seen"`
 	// Withheld is set when this view is for an independent participant:
@@ -136,6 +143,15 @@ func (o *Overview) WithholdInterpretations(forA string) {
 		gone[e.ID] = true
 	}
 	o.Results, o.Hypotheses, o.Proposals = []ResultView{}, []store.Entry{}, []store.Entry{}
+	for k := range o.Executions {
+		var keep []store.Entry
+		for _, x := range o.Executions[k].About {
+			if !gone[x.ID] {
+				keep = append(keep, x)
+			}
+		}
+		o.Executions[k].About = keep
+	}
 	keep := o.Attention[:0]
 	for _, at := range o.Attention {
 		id, _, _ := strings.Cut(at, ":")
@@ -340,6 +356,16 @@ func Derive(s *workspace.Session, f *Facts, src gitx.Snapshot, private bool) *Ov
 			answered[e.ReID] = true
 		}
 	}
+	shared := map[string]string{}
+	about := map[string][]store.Entry{}
+	for _, e := range entries {
+		if e.Kind == "share" && e.ReID != "" && shared[e.ReID] == "" {
+			shared[e.ReID] = e.ID
+		}
+		if e.ReID != "" && (!e.Private || private) && e.Kind != "share" {
+			about[e.ReID] = append(about[e.ReID], e)
+		}
+	}
 	ended := map[string]Ended{}
 	for _, e := range entries {
 		if e.Ends != "" {
@@ -442,7 +468,11 @@ func Derive(s *workspace.Session, f *Facts, src gitx.Snapshot, private bool) *Ov
 	}
 
 	for _, e := range f.Executions {
-		ev := ExecView{Execution: e, Outcome: e.Outcome(), SourceCurrent: e.Source.SameSource(o.Source), AssignmentRev: o.assignRev[e.AssignmentID]}
+		try := e.Private && shared[e.ID] == ""
+		if try && !private {
+			continue // an owner's private try: like a private note
+		}
+		ev := ExecView{Execution: e, Outcome: e.Outcome(), SourceCurrent: e.Source.SameSource(o.Source), AssignmentRev: o.assignRev[e.AssignmentID], SharedBy: shared[e.ID], About: about[e.ID]}
 		ev.Attribution = o.Attribution(e.IntentRev, e.AssignmentID)
 		ev.SourceTracked = e.Source.Git && o.Source.Git
 		if !ev.SourceCurrent && ev.SourceTracked {
@@ -458,6 +488,10 @@ func Derive(s *workspace.Session, f *Facts, src gitx.Snapshot, private bool) *Ov
 			o.Attention = append(o.Attention, fmt.Sprintf("%s: `%s` — %s. It may or may not have taken effect; it was not retried", e.ID, clip(strings.Join(e.Argv, " "), 60), ev.Outcome))
 		}
 		isNew(e.ID, e.RequestedAt)
+		if try {
+			o.Tries = append(o.Tries, ev)
+			continue
+		}
 		o.Executions = append(o.Executions, ev)
 	}
 

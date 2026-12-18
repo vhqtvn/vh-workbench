@@ -263,6 +263,10 @@ func workItems(s *workspace.Session, private, independent bool, actor string) ([
 			items = append(items, discover.Item{Kind: "work", ID: x.ID, Title: fmt.Sprintf("run %s: `%s` → %s", x.ID, view.Clip(strings.Join(x.Argv, " "), 60), x.Outcome), Open: "vhwb show " + x.ID,
 				Name: "run execution", Text: strings.Join(x.Argv, " ") + "\n" + x.Criterion})
 		}
+		for _, x := range o.Tries { // only in the owner's view
+			items = append(items, discover.Item{Kind: "work", ID: x.ID, Title: fmt.Sprintf("private try %s: `%s` → %s", x.ID, view.Clip(strings.Join(x.Argv, " "), 60), x.Outcome), Open: "vhwb show " + x.ID,
+				Name: "private try run", Text: strings.Join(x.Argv, " ") + "\n" + x.Criterion})
+		}
 		for _, r := range o.Resources {
 			items = append(items, discover.Item{Kind: "work", ID: r.ID, Title: fmt.Sprintf("material %s: %s", r.ID, view.Clip(r.Ref, 80)), Open: "vhwb show " + r.ID, Name: "material attachment", Text: r.Ref + "\n" + r.Label})
 		}
