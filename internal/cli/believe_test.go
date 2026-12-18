@@ -516,7 +516,10 @@ func TestEntriesRecordedAboutAnItemAreShownWithIt(t *testing.T) {
 	e.ok(dir, "report", "A2", "--status", "failed", "-m", "it broke") // R7
 	t.Setenv("VHWB_ACTOR", "")
 	mustContain(t, e.ok(dir, "show", "N3"), "N5 observation by owner: the cache was fresh")
-	mustContain(t, e.ok(dir, "show", "R4"), "since: N6 outcome by owner: shipped", "since: another report on A2: R7 [failed]")
+	mustContain(t, e.ok(dir, "show", "R4"), "since: N6 outcome by owner: shipped", "since: a later report on A2: R7 [failed]")
+	if strings.Contains(e.ok(dir, "show", "R7"), "R4") {
+		t.Fatal("an earlier report is not something that came since")
+	}
 	e.ok(dir, "run", "--", "echo", "a")                          // X8
 	e.ok(dir, "add", "observation", "--re", "X8", "zz-about-x8") // N9
 	pid := regexp.MustCompile(`\bp-[0-9a-f]{10}\b`).FindString(e.ok(dir, "projects", "--json"))

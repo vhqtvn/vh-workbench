@@ -99,8 +99,8 @@ func (l EntryLater) Lines() []string {
 }
 
 // ResultLater is what was recorded after a result besides the owner's
-// readings: entries recorded with --re it, and the other reports on the same
-// assignment (a later one may contradict it). withhold: as for LaterAbout.
+// readings: entries recorded with --re it, and later reports on the same
+// assignment (one may contradict it). withhold: as for LaterAbout.
 func ResultLater(st *store.Store, r store.Result, private, withhold bool) []string {
 	var out []string
 	es, _ := st.Entries(r.WorkID)
@@ -112,8 +112,9 @@ func ResultLater(st *store.Store, r store.Result, private, withhold bool) []stri
 	}
 	rs, _ := st.Results(r.WorkID)
 	for _, o := range rs {
-		if o.AssignmentID == r.AssignmentID && o.ID != r.ID {
-			out = append(out, fmt.Sprintf("another report on %s: %s [%s] at %s (vhwb show %s)", r.AssignmentID, o.ID, o.Status, o.CreatedAt, o.ID))
+		// Only later ones: an earlier report lists this one on its own page.
+		if o.AssignmentID == r.AssignmentID && store.IDNum(o.ID) > store.IDNum(r.ID) {
+			out = append(out, fmt.Sprintf("a later report on %s: %s [%s] at %s (vhwb show %s)", r.AssignmentID, o.ID, o.Status, o.CreatedAt, o.ID))
 		}
 	}
 	return out
