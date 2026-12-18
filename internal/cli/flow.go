@@ -20,7 +20,7 @@ func cmdHandoff(c *ctx, args []string) error {
 	to := fs.String("to", "", "who receives it, e.g. claude-code, opencode, local:qwen, alice")
 	purpose := fs.String("purpose", "continue", "implement | debug | investigate | review | continue")
 	brief := fs.String("brief", "", "the bounded part you want from this participant")
-	budget := fs.Int("budget", 0, "size bound in bytes for optional sections (default from config; use a small value for local models)")
+	budget := fs.Int("budget", 0, "size bound in bytes for the package; optional items are left out (and named) to fit, the objective, corrections and instructions never are (default from config; use a small value for local models)")
 	outFile := fs.String("out", "", "also write the package to this file")
 	pos, _, err := c.parse(args)
 	if err != nil {
@@ -45,7 +45,7 @@ func cmdHandoff(c *ctx, args []string) error {
 	if *to == "" {
 		return usageErr("who is this for? pass --to NAME")
 	}
-	a, pkg, err := handoff.Create(s, handoff.Request{WorkID: id, To: *to, Purpose: *purpose, Brief: *brief, Budget: *budget, Actor: c.actor(s, "")})
+	a, pkg, man, err := handoff.CreateWithManifest(s, handoff.Request{WorkID: id, To: *to, Purpose: *purpose, Brief: *brief, Budget: *budget, Actor: c.actor(s, "")})
 	if err != nil {
 		return err
 	}
@@ -62,7 +62,7 @@ func cmdHandoff(c *ctx, args []string) error {
 			return err
 		}
 	}
-	return c.emit(map[string]any{"assignment": a, "package": pkg}, func(w io.Writer) {
+	return c.emit(map[string]any{"assignment": a, "package": pkg, "manifest": man}, func(w io.Writer) {
 		fmt.Fprint(w, pkg)
 		fmt.Fprintf(c.errw, "\n-- %s created for %s (%d bytes, objective r%d, source %s). Reprint: vhwb show %s --raw\n", a.ID, a.Participant, len(pkg), a.IntentRev, snap.Short(), a.ID)
 	})

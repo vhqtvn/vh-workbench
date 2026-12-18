@@ -40,15 +40,26 @@ type Options struct {
 	PatchErr error
 }
 
+type item struct {
+	id   string // what `vhwb show` retrieves; "" for text that has no record
+	text string
+}
+
 type section struct {
 	title string
-	body  string
-	hint  string // how to get it when omitted
+	items []item
+	hint  string // how to get it when omitted; "" means it is never left out
 }
 
 // Build renders the package for assignment a from an overview that was built
 // without private notes.
 func Build(o *view.Overview, a store.Assignment, opt Options) string {
+	pkg, _ := Render(o, a, opt)
+	return pkg
+}
+
+// Render is Build, also returning what was included and left out.
+func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest) {
 	if len(o.Notes) > 0 {
 		panic("handoff.Build: overview contains private notes")
 	}
@@ -123,11 +134,16 @@ func Build(o *view.Overview, a store.Assignment, opt Options) string {
 
 	b.WriteString(protocol(a))
 
-	// Optional sections, most important first for this purpose.
+	mandatory := b.Len()
+
+	// Optional sections, most important first for this purpose. Each is a
+	// list of items with ids; items are chosen one by one, so a budget drops
+	// the least relevant items, not whole sections, and every dropped item
+	// is named by id.
 	var secs []section
-	add := func(title, body, hint string) {
-		if strings.TrimSpace(body) != "" {
-			secs = append(secs, section{title, body, hint})
+	add := func(title string, items []item, hint string) {
+		if len(items) > 0 {
+			secs = append(secs, section{title: title, items: items, hint: hint})
 		}
 	}
 	show := "vhwb work show " + w.ID + " --json"
@@ -135,14 +151,14 @@ func Build(o *view.Overview, a store.Assignment, opt Options) string {
 		show += " --as " + a.Participant
 	}
 
-	entries := func(es []store.Entry, max int) string { return entries(o, es, max) }
+	entries := func(es []store.Entry, max int) []item { return entries(o, es, max) }
 	decisions := entries(o.Decisions, 400)
 	candidates := entries(o.Candidates, 400)
 	material := resources(o)
 	execs := executions(o, a.Purpose == "debug", opt)
 	observed := entries(o.Observed, 300)
 	results := results(o)
-	open := entries(o.Hypotheses, 300) + entries(o.Proposals, 300)
+	open := append(entries(o.Hypotheses, 300), entries(o.Proposals, 300)...)
 	others := otherAssignments(o, a.ID)
 
 	switch {
@@ -154,8 +170,8 @@ func Build(o *view.Overview, a store.Assignment, opt Options) string {
 		add("Observations (attributed; as reported, not verified)", observed, show)
 		withheld := len(o.Results) + len(o.Hypotheses) + len(o.Proposals)
 		if withheld > 0 {
-			add("Deliberately withheld", fmt.Sprintf("%d earlier report(s), %d hypothesis(es) and %d proposal(s) exist for this work and were left out on purpose so that your view is your own. Do not go looking for them before you report.\n",
-				len(o.Results), len(o.Hypotheses), len(o.Proposals)), "")
+			add("Deliberately withheld", []item{{text: fmt.Sprintf("%d earlier report(s), %d hypothesis(es) and %d proposal(s) exist for this work and were left out on purpose so that your view is your own. Do not go looking for them before you report.\n",
+				len(o.Results), len(o.Hypotheses), len(o.Proposals))}}, "")
 		}
 	case a.Purpose == "debug":
 		add("Executions recorded by the workbench", execs, show)
@@ -176,21 +192,94 @@ func Build(o *view.Overview, a store.Assignment, opt Options) string {
 		add("Other assignments on this work", others, show)
 	}
 
-	budget := opt.Budget
-	var omitted []string
+	m := Manifest{Budget: opt.Budget, Mandatory: mandatory, Included: []string{}, Omitted: []string{}, Retrieve: show}
+	if m.Budget > 0 && mandatory > m.Budget {
+		m.Overrun = mandatory - m.Budget
+	}
 	for _, s := range secs {
-		chunk := "## " + s.title + "\n\n" + s.body + "\n"
-		if budget > 0 && b.Len()+len(chunk) > budget && s.hint != "" {
-			omitted = append(omitted, s.title)
-			continue
+		head := "## " + s.title + "\n\n"
+		// The newest items matter most; they are kept first and shown in
+		// their original order.
+		keep := make([]bool, len(s.items))
+		used := len(head) + 1
+		for k := len(s.items) - 1; k >= 0; k-- {
+			it := s.items[k]
+			if it.text == "" {
+				continue
+			}
+			if opt.Budget > 0 && s.hint != "" && b.Len()+used+len(it.text) > opt.Budget {
+				continue
+			}
+			keep[k], used = true, used+len(it.text)
 		}
-		b.WriteString(chunk)
+		var body strings.Builder
+		for k, it := range s.items {
+			switch {
+			case keep[k]:
+				body.WriteString(it.text)
+				if it.id != "" {
+					m.Included = append(m.Included, it.id)
+				}
+			case it.id != "":
+				m.Omitted = append(m.Omitted, it.id)
+			default:
+				m.OmittedOther++
+			}
+		}
+		if body.Len() > 0 {
+			b.WriteString(head + body.String() + "\n")
+		}
 	}
-	if len(omitted) > 0 {
-		fmt.Fprintf(&b, "## Left out to keep this package small\n\nThese exist and were not included: %s. Retrieve what you need with `%s` or `vhwb show <id>`; do not assume they are empty.\n",
-			strings.Join(omitted, "; "), show)
+	m.Optional = b.Len() - mandatory
+	b.WriteString(m.text())
+	m.Size = b.Len()
+	return b.String(), m
+}
+
+// Manifest says how a package was cut to size: nothing in it is a judgment
+// about relevance beyond the fixed priority order of the purpose.
+type Manifest struct {
+	Budget    int `json:"budget"`    // requested bound in bytes (0: none)
+	Size      int `json:"size"`      // the whole package as handed over
+	Mandatory int `json:"mandatory"` // objective, history, corrections, brief, source, protocol: never cut
+	Optional  int `json:"optional"`  // bytes of optional items included
+	// Overrun: how far the mandatory part alone exceeds the budget.
+	Overrun      int      `json:"overrun,omitempty"`
+	Included     []string `json:"included"`
+	Omitted      []string `json:"omitted"`
+	OmittedOther int      `json:"omitted_without_id,omitempty"`
+	Retrieve     string   `json:"retrieve"`
+}
+
+func (m Manifest) text() string {
+	var b strings.Builder
+	b.WriteString("## About this package\n\n")
+	if m.Budget > 0 {
+		fmt.Fprintf(&b, "- Size budget: %d bytes. Everything above this section is %d bytes: %d mandatory (never shortened) and %d of optional items.\n", m.Budget, m.Mandatory+m.Optional, m.Mandatory, m.Optional)
+	} else {
+		fmt.Fprintf(&b, "- No size budget. Everything above this section is %d bytes.\n", m.Mandatory+m.Optional)
 	}
+	if m.Overrun > 0 {
+		fmt.Fprintf(&b, "- The mandatory part alone is %d bytes over the budget. It was not cut: the objective, corrections and instructions are always given in full.\n", m.Overrun)
+	}
+	if len(m.Omitted)+m.OmittedOther == 0 {
+		b.WriteString("- Nothing was left out.\n")
+	} else {
+		fmt.Fprintf(&b, "- Left out to fit (%d): %s. They exist; do not assume they are empty. Retrieve one with `vhwb show <id>`, everything with `%s`.\n", len(m.Omitted)+m.OmittedOther, idList(m.Omitted, m.OmittedOther), m.Retrieve)
+	}
+	b.WriteString("- Long item text is shortened (ending in …); `vhwb show <id>` has it in full. Objective and corrections are never shortened.\n")
 	return b.String()
+}
+
+func idList(ids []string, other int) string {
+	s := strings.Join(ids, ", ")
+	if other > 0 {
+		if s != "" {
+			s += " and "
+		}
+		s += fmt.Sprintf("%d earlier item(s) without an id", other)
+	}
+	return s
 }
 
 func ended(o *view.Overview, id string) bool {
@@ -227,17 +316,18 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(view.Clip(s, 80), "'", "'\\''") + "'"
 }
 
-func entries(o *view.Overview, es []store.Entry, max int) string {
-	var b strings.Builder
+func entries(o *view.Overview, es []store.Entry, max int) []item {
+	var out []item
 	for _, e := range es {
-		fmt.Fprintf(&b, "- %s (%s, %s): %s\n", e.ID, e.Author, o.Attribution(e.IntentRev, e.AssignmentID), view.Clip(e.Body, max))
+		out = append(out, item{e.ID, fmt.Sprintf("- %s (%s, %s): %s\n", e.ID, e.Author, o.Attribution(e.IntentRev, e.AssignmentID), view.Clip(e.Body, max))})
 	}
-	return b.String()
+	return out
 }
 
-func results(o *view.Overview) string {
-	var b strings.Builder
+func results(o *view.Overview) []item {
+	var out []item
 	for _, r := range o.Results {
+		var b strings.Builder
 		tag := fmt.Sprintf("answers objective r%d", r.IntentRev)
 		if r.Earlier {
 			tag = fmt.Sprintf("answers the EARLIER objective r%d — may still be useful, does not by itself satisfy r%d", r.IntentRev, o.Intent.Rev)
@@ -247,18 +337,15 @@ func results(o *view.Overview) string {
 			fmt.Fprintf(&b, "\n  - owner's reading against r%d: %s. %s", r.Reconciled.IntentRev, r.Reconciled.Verdict, r.Reconciled.Note)
 		}
 		fmt.Fprintf(&b, "\n  - full text: `vhwb show %s`\n", r.ID)
+		out = append(out, item{r.ID, b.String()})
 	}
-	return b.String()
+	return out
 }
 
-func executions(o *view.Overview, tails bool, opt Options) string {
-	var b strings.Builder
-	es := o.Executions
-	if len(es) > 8 {
-		fmt.Fprintf(&b, "(%d earlier executions not listed)\n", len(es)-8)
-		es = es[len(es)-8:]
-	}
-	for _, e := range es {
+func executions(o *view.Overview, tails bool, opt Options) []item {
+	var out []item
+	for _, e := range o.Executions {
+		var b strings.Builder
 		src := "same source as now"
 		if !e.SourceCurrent {
 			src = "source has changed since: " + e.Source.Short()
@@ -280,12 +367,19 @@ func executions(o *view.Overview, tails bool, opt Options) string {
 				fmt.Fprintf(&b, "\n  ```\n  %s\n  ```\n", strings.ReplaceAll(strings.TrimSpace(t), "\n", "\n  "))
 			}
 		}
+		out = append(out, item{e.ID, b.String()})
 	}
-	return b.String()
+	// Beyond the latest eight, runs are named rather than listed, budget or not.
+	if n := len(out) - 8; n > 0 {
+		for k := range out[:n] {
+			out[k].text = ""
+		}
+	}
+	return out
 }
 
-func resources(o *view.Overview) string {
-	var b strings.Builder
+func resources(o *view.Overview) []item {
+	var out []item
 	for _, r := range o.Resources {
 		state := ""
 		if r.State != "ok" {
@@ -295,13 +389,13 @@ func resources(o *view.Overview) string {
 		if r.Label != "" {
 			label = " — " + view.Clip(r.Label, 200)
 		}
-		fmt.Fprintf(&b, "- %s: %s `%s`%s%s\n", r.ID, r.Kind, view.Clip(r.Ref, 300), label, state)
+		out = append(out, item{r.ID, fmt.Sprintf("- %s: %s `%s`%s%s\n", r.ID, r.Kind, view.Clip(r.Ref, 300), label, state)})
 	}
-	return b.String()
+	return out
 }
 
-func otherAssignments(o *view.Overview, self string) string {
-	var b strings.Builder
+func otherAssignments(o *view.Overview, self string) []item {
+	var out []item
 	for _, a := range o.Assignments {
 		if a.ID == self {
 			continue
@@ -312,9 +406,9 @@ func otherAssignments(o *view.Overview, self string) string {
 		} else if a.Status != "open" {
 			st = a.Status
 		}
-		fmt.Fprintf(&b, "- %s → %s (%s, under r%d): %s\n", a.ID, view.Clip(a.Participant, 60), a.Purpose, a.IntentRev, st)
+		out = append(out, item{a.ID, fmt.Sprintf("- %s → %s (%s, under r%d): %s\n", a.ID, view.Clip(a.Participant, 60), a.Purpose, a.IntentRev, st)})
 	}
-	return b.String()
+	return out
 }
 
 func short(s string) string {
@@ -351,8 +445,15 @@ const attempts = 3
 //
 // No write transaction is held while git runs or the package is rendered.
 func Create(s *workspace.Session, r Request) (store.Assignment, string, error) {
+	a, pkg, _, err := CreateWithManifest(s, r)
+	return a, pkg, err
+}
+
+// CreateWithManifest is Create, also returning how the package was cut to size.
+func CreateWithManifest(s *workspace.Session, r Request) (store.Assignment, string, Manifest, error) {
+	var m Manifest
 	if _, ok := Purposes[r.Purpose]; !ok {
-		return store.Assignment{}, "", fmt.Errorf("unknown purpose %q", r.Purpose)
+		return store.Assignment{}, "", m, fmt.Errorf("unknown purpose %q", r.Purpose)
 	}
 	pause := r.Pause
 	if pause == nil {
@@ -361,7 +462,7 @@ func Create(s *workspace.Session, r Request) (store.Assignment, string, error) {
 	snap := s.Snapshot()
 	a := store.Assignment{WorkID: r.WorkID, Participant: strings.Join(strings.Fields(r.To), " "), Purpose: r.Purpose, Brief: r.Brief, Source: snap, CreatedBy: r.Actor}
 	if a.Participant == "" {
-		return a, "", fmt.Errorf("an assignment needs a participant (--to)")
+		return a, "", m, fmt.Errorf("an assignment needs a participant (--to)")
 	}
 	var patchErr error
 	if snap.Git && snap.Dirty {
@@ -390,22 +491,23 @@ func Create(s *workspace.Session, r Request) (store.Assignment, string, error) {
 	}
 	id, err := s.Store.ReserveID("A")
 	if err != nil {
-		return a, "", err
+		return a, "", m, err
 	}
 	a.ID = id
 	for try := 1; ; try++ {
 		f, err := view.Load(s.Store, r.WorkID)
 		if err != nil {
-			return a, "", err
+			return a, "", m, err
 		}
 		pause("loaded")
 		o := view.Derive(s, f, snap, false) // false: private notes never enter a package
 		a.IntentRev, a.AsOf = o.Intent.Rev, f.AsOf
 		a.CreatedAt = s.Store.Now().UTC().Format(store.TimeFormat)
-		pkg := Build(o, a, opt)
+		var pkg string
+		pkg, m = Render(o, a, opt)
 		sha, _, err := s.Artifacts.PutBytes([]byte(pkg))
 		if err != nil {
-			return a, "", fmt.Errorf("storing the package failed; no assignment was made: %w", err)
+			return a, "", m, fmt.Errorf("storing the package failed; no assignment was made: %w", err)
 		}
 		a.PackageSHA = sha
 		pause("stored")
@@ -415,8 +517,8 @@ func Create(s *workspace.Session, r Request) (store.Assignment, string, error) {
 			continue
 		}
 		if conflict != nil {
-			return a, "", fmt.Errorf("the objective changed %d times while this handoff was being prepared (now r%d); no assignment was made — try again", attempts, conflict.Current.Rev)
+			return a, "", m, fmt.Errorf("the objective changed %d times while this handoff was being prepared (now r%d); no assignment was made — try again", attempts, conflict.Current.Rev)
 		}
-		return pub, pkg, err
+		return pub, pkg, m, err
 	}
 }

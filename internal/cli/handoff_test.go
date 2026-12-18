@@ -2,6 +2,7 @@ package cli
 
 import (
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -39,10 +40,25 @@ func TestIndependentHandoffWithholdsNotesAndInterpretation(t *testing.T) {
 func TestNoHandoffEverContainsPrivateNotes(t *testing.T) {
 	e := newEnv(t)
 	dir := story(e)
+	privateID := ""
+	for _, n := range list(e.js(dir, "work", "show"), "private_notes") {
+		privateID = str(n, "id")
+	}
+	if privateID == "" {
+		t.Fatal("story has no private note")
+	}
 	for _, purpose := range []string{"implement", "debug", "investigate", "review", "continue"} {
 		for _, budget := range []string{"200", "100000"} {
-			pkg := str(e.js(dir, "handoff", "--to", "x", "--purpose", purpose, "--budget", budget), "package")
+			v := e.js(dir, "handoff", "--to", "x", "--purpose", purpose, "--budget", budget)
+			pkg := str(v, "package")
 			mustNotContain(t, pkg, "PRIVATE-DOUBT", "cache layer")
+			// Nor do the ids the manifest names: a private note, or for an
+			// independent purpose an earlier report, is not "left out to fit".
+			for _, id := range append(list(v, "manifest", "omitted"), list(v, "manifest", "included")...) {
+				if id == privateID || (purpose == "investigate" || purpose == "review") && strings.HasPrefix(id.(string), "R") {
+					t.Fatalf("%s/%s: manifest names %s", purpose, budget, id)
+				}
+			}
 		}
 	}
 	// Nor does a stored package, or anything a participant can list.
@@ -71,12 +87,40 @@ func TestContinuationCarriesObjectiveCorrectionsAndHistory(t *testing.T) {
 
 	// Under a budget too small for anything optional, the essentials survive
 	// verbatim and what was dropped is named, not silently lost.
-	small := str(e.js(dir, "handoff", "--to", "local:tiny", "--purpose", "continue", "--budget", "300"), "package")
+	tiny := e.js(dir, "handoff", "--to", "local:tiny", "--purpose", "continue", "--budget", "300")
+	small := str(tiny, "package")
 	mustContain(t, small, "Preserve reading position while following new messages", "CORRECTION-ONE", "REASON-TRIAL",
-		"Left out to keep this package small", "Earlier reports", "do not assume they are empty", "vhwb report A12")
+		"## About this package", "Size budget: 300 bytes", "mandatory part alone is", "It was not cut",
+		"Left out to fit", "R7", "X5", "do not assume they are empty", "vhwb report A12")
 	mustNotContain(t, small, "INTERPRETATION-R")
 	if len(small) >= len(pkg) {
 		t.Fatal("budget had no effect")
+	}
+	// The manifest is machine-readable too, and honest about sizes.
+	m := at(tiny, "manifest")
+	if num(m, "budget") != 300 || num(m, "size") != len(small) || num(m, "overrun") != num(m, "mandatory")-300 || num(m, "optional") != 0 || len(list(m, "included")) != 0 {
+		t.Fatalf("manifest does not describe the package: %v", m)
+	}
+	omitted := map[string]bool{}
+	for _, id := range list(m, "omitted") {
+		omitted[id.(string)] = true
+	}
+	for _, id := range []string{"R7", "X5", "N9"} {
+		if !omitted[id] {
+			t.Fatalf("%s left out but not named: %v", id, m)
+		}
+	}
+
+	// A budget with room for some items keeps items, not whole sections:
+	// within a section the newest are kept and the rest named.
+	mid := e.js(dir, "handoff", "--to", "local:mid", "--purpose", "continue", "--budget", strconv.Itoa(num(m, "mandatory")+400))
+	mm := at(mid, "manifest")
+	if len(list(mm, "included")) == 0 || len(list(mm, "omitted")) == 0 || num(mm, "size") != len(str(mid, "package")) {
+		t.Fatalf("a middle budget should include some items and name the rest: %v", mm)
+	}
+	full := at(e.js(dir, "handoff", "--to", "local:big", "--purpose", "continue"), "manifest") // default budget: room for everything here
+	if len(list(full, "omitted")) != 0 {
+		t.Fatalf("everything fits the default budget, yet items were left out: %v", full)
 	}
 
 	// A correction added after a handoff reaches the participant already working.

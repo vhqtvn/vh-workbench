@@ -136,12 +136,16 @@ the owner's shell account; the fix is then OS-level separation, not flags.
 ### 7. A handoff is a selection with pointers, not a summary
 
 `handoff.Build` is one function. Always included, verbatim: the objective,
-why it changed, the owner's corrections, the brief, the pinned source, and
-the five commands a participant needs. Then purpose-ordered optional
-sections, added until a byte budget is reached; sections that do not fit are
-*named* with the command that retrieves them. `investigate` and `review`
-omit earlier reports, hypotheses and proposals and say that they did.
-Private notes are not an input to the function at all.
+why it changed, the owner's corrections in force (and which ones ended), the
+brief, the pinned source, and the commands a participant needs. Then
+purpose-ordered optional sections, whose items (each a record with an id) are
+chosen one at a time, newest first, until the byte budget is reached. A
+closing "About this package" section — also returned as JSON — states the
+budget, the size, the mandatory part, any overrun (the mandatory part is
+never cut), and names every item left out with the command that retrieves
+it. `investigate` and `review` omit earlier reports, hypotheses and
+proposals and say that they did; their ids are not named either. Private
+notes are not an input to the function at all.
 
 There is no model call and no summarisation anywhere in vhwb. The package is
 stored exactly as handed over. *Revisit if* budgets for small local models
