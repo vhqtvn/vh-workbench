@@ -215,6 +215,11 @@ func Run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		return c.exit
 	}
+	if strings.HasPrefix(args[0], "-") {
+		err := usageErr("flags go after the command: vhwb <command> %s ... (`vhwb help` lists commands)", args[0])
+		fmt.Fprintln(stderr, "vhwb:", err)
+		return exitCode(err)
+	}
 	err := unknown(&ctx{}, args[0])
 	fmt.Fprintln(stderr, "vhwb:", err)
 	return exitCode(err)

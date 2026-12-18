@@ -274,4 +274,9 @@ func TestUnknownCommandSuggestsWhatMatches(t *testing.T) {
 	mustContain(t, msg, "unknown command \"resume\"", "vhwb find")
 	msg = e.fails(2, e.base, "takeover")
 	mustContain(t, msg, "vhwb find")
+	// A common slip: a flag before the command.
+	var errb strings.Builder
+	if code := Run([]string{"-C", e.base, "status"}, strings.NewReader(""), &strings.Builder{}, &errb); code != 2 || !strings.Contains(errb.String(), "flags go after the command") {
+		t.Fatalf("flag before command: exit %d, %s", code, errb.String())
+	}
 }
