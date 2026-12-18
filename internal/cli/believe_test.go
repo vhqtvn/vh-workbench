@@ -350,3 +350,32 @@ func TestCheckMarksANewCorrectionThatHasEndedSince(t *testing.T) {
 		t.Fatalf("nothing new is in force, yet:\n%s", out)
 	}
 }
+
+// A proposal the owner had decided stayed under OPEN / UNCERTAIN in work
+// show, with nothing saying it was decided; the web work page likewise.
+func TestADecidedProposalIsNotListedAsOpen(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	e.ok(dir, "handoff", "--to", "agent:c") // A2
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	e.ok(dir, "add", "proposal", "--for", "A2", "split the parser out") // N3
+	t.Setenv("VHWB_ACTOR", "")
+	open := func() string {
+		out := e.ok(dir, "work", "show", "W1")
+		i := strings.Index(out, "OPEN / UNCERTAIN")
+		if i < 0 {
+			return ""
+		}
+		return out[i:]
+	}
+	mustContain(t, open(), "N3  proposal by agent:c")
+	e.ok(dir, "add", "decision", "--re", "N3", "no: one package") // N4
+	if strings.Contains(open(), "N3") {
+		t.Fatalf("decided proposal still open:\n%s", open())
+	}
+	mustContain(t, e.ok(dir, "work", "show", "W1"), "split the parser out — decided in N4")
+	pid := regexp.MustCompile(`\bp-[0-9a-f]{10}\b`).FindString(e.ok(dir, "projects", "--json"))
+	rec := httptest.NewRecorder()
+	web.New(home.Home{Root: e.home}, nil).Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/p/"+pid+"/w/W1", nil))
+	mustContain(t, rec.Body.String(), "decided in <a")
+}

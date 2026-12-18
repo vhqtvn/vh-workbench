@@ -78,7 +78,7 @@ code{font:13px ui-monospace,monospace;background:var(--card);border:1px solid va
 {{range .Unknown}}<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a><span class="tag old">{{.Outcome}}</span><div class="pre">{{join .Argv}}</div></li>{{end}}
 {{range .Awaiting}}<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a>{{.Participant}} has not reported <span class="mut">· {{.Purpose}} · asked {{when .CreatedAt}} under r{{.IntentRev}}</span>{{if .Stale}}<span class="tag old">earlier objective</span>{{end}}</li>{{end}}
 {{range $o.Hypotheses}}<li><span class="tag">hypothesis</span>{{template "entryInner" (dict "P" $p "O" $o "E" .)}}</li>{{end}}
-{{range $o.Proposals}}<li><span class="tag">proposal</span>{{template "entryInner" (dict "P" $p "O" $o "E" .)}}
+{{range $o.Proposals}}<li><span class="tag">proposal</span>{{with $o.DecisionOn .ID}}<span class="tag">decided in <a class="id" href="{{$p}}/i/{{.}}">{{.}}</a></span>{{end}}{{template "entryInner" (dict "P" $p "O" $o "E" .)}}
 <details><summary>decide</summary><form method="post" action="{{$p}}/w/{{$o.Work.ID}}/act"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="action" value="decision"><input type="hidden" name="id" value="{{.ID}}"><input type="text" name="text" placeholder="your decision on {{.ID}}"><button>record decision</button></form></details></li>{{end}}
 </ul>{{end}}
 

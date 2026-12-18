@@ -160,7 +160,12 @@ func Text(o *Overview) string {
 		open = append(open, fmt.Sprintf(" %s%s  hypothesis by %s, %s: %s", mark(e.ID), e.ID, e.Author, o.Attribution(e.IntentRev, e.AssignmentID), clip(e.Body, 200)))
 	}
 	for _, e := range o.Proposals {
-		open = append(open, fmt.Sprintf(" %s%s  proposal by %s, %s: %s", mark(e.ID), e.ID, e.Author, o.Attribution(e.IntentRev, e.AssignmentID), clip(e.Body, 200)))
+		line := fmt.Sprintf(" %s%s  proposal by %s, %s: %s", mark(e.ID), e.ID, e.Author, o.Attribution(e.IntentRev, e.AssignmentID), clip(e.Body, 200))
+		if d := o.DecisionOn(e.ID); d != "" {
+			est = append(est, line+" — decided in "+d)
+			continue
+		}
+		open = append(open, line)
 	}
 	for _, a := range o.Assignments {
 		if a.Awaiting {

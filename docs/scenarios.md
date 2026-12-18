@@ -76,3 +76,4 @@ All in `internal/cli/*_test.go` unless noted.
 | The owner's web item pages show the same later facts as the commands: a result's readings, the runs given a run's output, what ended a correction; a reading's id opens its result; the package page is unchanged | `TestWebItemPagesSayWhatWasRecordedLater` |
 | A package prepared while its work item is parked or closed says so, with the owner's note, and `handoff` warns; a package for active work does not mention status | `TestAPackageForStoppedWorkSaysSo` |
 | `check` marks a correction added since the handoff that has itself been replaced or withdrawn as no longer in force, and advises on conflicts only while a new correction is in force | `TestCheckMarksANewCorrectionThatHasEndedSince` |
+| A decided proposal leaves OPEN / UNCERTAIN in `work show` and is listed with the decision that answered it; the web work page tags it | `TestADecidedProposalIsNotListedAsOpen` |

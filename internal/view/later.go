@@ -86,3 +86,14 @@ func (l EntryLater) Lines() []string {
 	}
 	return out
 }
+
+// DecisionOn is the first decision in this overview recorded on entry id
+// (a proposal answered), or "".
+func (o *Overview) DecisionOn(id string) string {
+	for _, d := range o.Decisions {
+		if d.ReID == id {
+			return d.ID
+		}
+	}
+	return ""
+}
