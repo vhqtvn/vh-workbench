@@ -22,7 +22,7 @@ func TestWhatCameLaterAcrossProcesses(t *testing.T) {
 	has(t, e.as("agent:c", "show", "N2"), "NO LONGER IN FORCE: withdrawn by N5")
 	has(t, e.as("agent:c", "show", "R4"), "owner's reading C6 against r1 (the current objective): obsolete")
 	has(t, e.as("agent:c", "show", "C6"), "R4  [done]")
-	has(t, e.as("agent:c", "show", "A3"), "since: correction N2 withdrawn by N5", "since: reported in R4", "since: the work item W1 is closed")
+	has(t, e.as("agent:c", "show", "A3"), "since: correction N2 withdrawn by N5", "since: reported in R4", "now:   the work item W1 is closed")
 	has(t, e.as("agent:c", "check", "A3"), "THE WORK ITEM W1 IS CLOSED — not needed")
 	if raw := e.as("agent:c", "show", "A3", "--raw"); !strings.Contains(pkg, strings.TrimSpace(raw)[:200]) || strings.Contains(raw, "NO LONGER") {
 		t.Fatalf("the package changed after it was handed over:\n%s", raw)

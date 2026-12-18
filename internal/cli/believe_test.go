@@ -476,8 +476,8 @@ func TestAPackageDoesNotListADecidedProposalAsOpen(t *testing.T) {
 }
 
 // After a revision, show R said "answers objective r1" and nothing about r2
-// being current; it now says the owner has not read it against r2, until
-// they do.
+// being current; it now says no reading against r2 is recorded, until one
+// is. It is a "now" line: a late result may arrive after the revision.
 func TestAResultSaysWhenTheObjectiveMovedPastIt(t *testing.T) {
 	e := newEnv(t)
 	dir := e.project("p", "o")
@@ -485,15 +485,15 @@ func TestAResultSaysWhenTheObjectiveMovedPastIt(t *testing.T) {
 	t.Setenv("VHWB_ACTOR", "agent:c")
 	e.ok(dir, "report", "A2", "--status", "done", "-m", "done it") // R3
 	t.Setenv("VHWB_ACTOR", "")
-	if strings.Contains(e.ok(dir, "show", "R3"), "since:") {
+	if strings.Contains(e.ok(dir, "show", "R3"), "now:") {
 		t.Fatal("nothing moved yet")
 	}
 	e.ok(dir, "revise", "--base", "1", "--reason", "wider", "o2")
 	t.Setenv("VHWB_ACTOR", "agent:c")
-	mustContain(t, e.ok(dir, "show", "R3"), "since: the objective is now r2; this answers r1, and the owner has not read it against r2")
+	mustContain(t, e.ok(dir, "show", "R3"), "now:   the objective is r2; this answers r1, and no reading of it against r2 is recorded")
 	t.Setenv("VHWB_ACTOR", "")
 	e.ok(dir, "reconcile", "R3", "partial", "-m", "half of r2")
-	if strings.Contains(e.ok(dir, "show", "R3"), "since:") {
+	if strings.Contains(e.ok(dir, "show", "R3"), "now:") {
 		t.Fatal("read against r2 now")
 	}
 }
@@ -538,4 +538,38 @@ func TestEntriesRecordedAboutAnItemAreShownWithIt(t *testing.T) {
 	if out := e.ok(dir, "show", "N10"); strings.Contains(out, "zz-withheld") || !strings.Contains(out, "zz-owner-observation") {
 		t.Fatalf("reviewer's show N10:\n%s", out)
 	}
+}
+
+// Review of the "since" lines: a state that may predate the item is said as
+// "now", never "since"; a late result is not said to predate the revision;
+// a package does not name a private note through a decision on it.
+func TestNowIsNotSince(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	e.ok(dir, "work", "park", "W1", "-m", "later")
+	e.ok(dir, "handoff", "--to", "agent:a") // A2, prepared while parked
+	out := e.ok(dir, "show", "A2")
+	mustContain(t, out, "now:   the work item W1 is parked")
+	if strings.Contains(out, "since: the work item") {
+		t.Fatalf("parked before the package, said as since:\n%s", out)
+	}
+	e.ok(dir, "work", "reopen", "W1")
+	e.ok(dir, "revise", "--base", "1", "--reason", "wider", "o2")
+	t.Setenv("VHWB_ACTOR", "agent:a")
+	e.ok(dir, "report", "A2", "--status", "done", "-m", "late") // R3, arrives under r2
+	t.Setenv("VHWB_ACTOR", "")
+	r := e.ok(dir, "show", "R3")
+	mustContain(t, r, "objective was r2 when it arrived", "now:   the objective is r2; this answers r1")
+	if strings.Contains(r, "since: the objective") {
+		t.Fatalf("a late result:\n%s", r)
+	}
+	e.ok(dir, "note", "zz-private")                          // N4
+	e.ok(dir, "add", "decision", "--re", "N4", "go with it") // N5
+	e.ok(dir, "handoff", "--to", "agent:c", "--purpose", "implement")
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	pkg := e.ok(dir, "show", "A6", "--raw")
+	if strings.Contains(pkg, "N4") || strings.Contains(pkg, "zz-private") {
+		t.Fatalf("the package names the private note:\n%s", pkg)
+	}
+	mustContain(t, pkg, "N5 (owner, under r2): go with it")
 }

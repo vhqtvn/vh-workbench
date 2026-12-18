@@ -692,6 +692,9 @@ func showItem(c *ctx, args []string) error {
 			for _, l := range since.Lines {
 				fmt.Fprintf(w, "since: %s\n", l)
 			}
+			for _, l := range since.Now {
+				fmt.Fprintf(w, "now:   %s\n", l)
+			}
 			fmt.Fprintf(w, "\n--- the package that was handed over (as it was then) ---\n%s", b)
 		})
 	case 'R':
@@ -710,11 +713,17 @@ func showItem(c *ctx, args []string) error {
 		// the full text, and the reading is part of what the result now is.
 		recs, cur := view.Readings(s.Store, r)
 		_, indep := independentOn(s, c.actor(s, ""), r.WorkID)
-		later := view.ResultLater(s.Store, r, c.actor(s, "") == s.Config.Owner, indep)
+		later := view.Since{Lines: view.ResultLater(s.Store, r, c.actor(s, "") == s.Config.Owner, indep)}
+		if later.Lines == nil {
+			later.Lines = []string{}
+		}
+		if l := view.ResultNow(r, recs, cur); l != "" {
+			later.Now = []string{l}
+		}
 		v := struct {
 			store.Result
 			Reconciliations []store.Reconciliation `json:"reconciliations"`
-			Later           []string               `json:"since,omitempty"`
+			Since           view.Since             `json:"since"`
 		}{r, recs, later}
 		return c.emit(v, func(w io.Writer) {
 			fmt.Fprintf(w, "%s  [%s] by %s on %s at %s\nanswers objective r%d (objective was r%d when it arrived)\nsource %s (%s relative to the assignment)\n", r.ID, r.Status, r.Author, r.AssignmentID, r.CreatedAt, r.IntentRev, r.ReceivedIntentRev, r.Source.Short(), r.SourceRelation)
@@ -724,10 +733,10 @@ func showItem(c *ctx, args []string) error {
 			for _, rc := range recs {
 				fmt.Fprintln(w, view.ReadingLine(rc, cur))
 			}
-			if l := view.ResultNow(r, recs, cur); l != "" {
-				fmt.Fprintln(w, "since: "+l)
+			for _, l := range later.Now {
+				fmt.Fprintln(w, "now:   "+l)
 			}
-			for _, l := range later {
+			for _, l := range later.Lines {
 				fmt.Fprintln(w, "since: "+l)
 			}
 			fmt.Fprintf(w, "\n%s\n", r.Body)

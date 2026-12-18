@@ -162,7 +162,10 @@ func (o *Overview) DecisionOn(id string) string {
 // Since is what was recorded after an item that bears on it: one line each,
 // and the facts behind them for JSON.
 type Since struct {
-	Lines        []string      `json:"lines"`
+	Lines []string `json:"lines"`
+	// Now: states that hold now but may predate the item (a work item parked
+	// before the package was prepared); shown as "now", never as "since".
+	Now          []string      `json:"now,omitempty"`
 	ObjectiveNow int           `json:"objective_now,omitempty"`
 	Reports      []string      `json:"reports,omitempty"`
 	Corrections  []string      `json:"corrections_changed,omitempty"`
@@ -215,14 +218,15 @@ func AssignmentSince(st *store.Store, a store.Assignment) Since {
 	}
 	if w, err := st.Work(a.WorkID); err == nil && (w.Status == "parked" || w.Status == "closed") {
 		v.WorkStatus = w.Status
-		v.Lines = append(v.Lines, fmt.Sprintf("the work item %s is %s", w.ID, w.Status))
+		v.Now = append(v.Now, fmt.Sprintf("the work item %s is %s", w.ID, w.Status))
 	}
 	return v
 }
 
-// ResultNow is one line when the objective has moved past the revision a
-// result answers and the owner has not read it against the current one; ""
-// otherwise.
+// ResultNow is one line when the current objective is not the revision a
+// result answers and no reading against the current one is recorded; ""
+// otherwise. It says nothing about when the objective moved: a late result
+// can arrive after it did.
 func ResultNow(r store.Result, recs []store.Reconciliation, cur int) string {
 	if cur == 0 || r.IntentRev == cur {
 		return ""
@@ -232,5 +236,43 @@ func ResultNow(r store.Result, recs []store.Reconciliation, cur int) string {
 			return ""
 		}
 	}
-	return fmt.Sprintf("the objective is now r%d; this answers r%d, and the owner has not read it against r%d (vhwb reconcile %s ...)", cur, r.IntentRev, cur, r.ID)
+	return fmt.Sprintf("the objective is r%d; this answers r%d, and no reading of it against r%d is recorded (vhwb reconcile %s ...)", cur, r.IntentRev, cur, r.ID)
+}
+
+// Has reports whether id is a record this overview carries (as built for
+// its reader: private notes only for the owner, withheld items removed).
+func (o *Overview) Has(id string) bool {
+	for _, l := range [][]store.Entry{o.Corrections, o.Decisions, o.Outcomes, o.Candidates, o.Observed, o.Hypotheses, o.Proposals, o.Notes} {
+		for _, e := range l {
+			if e.ID == id {
+				return true
+			}
+		}
+	}
+	for _, e := range o.Ended {
+		if e.ID == id {
+			return true
+		}
+	}
+	for _, r := range o.Results {
+		if r.ID == id {
+			return true
+		}
+	}
+	for _, x := range o.Executions {
+		if x.ID == id {
+			return true
+		}
+	}
+	for _, r := range o.Resources {
+		if r.ID == id {
+			return true
+		}
+	}
+	for _, a := range o.Assignments {
+		if a.ID == id {
+			return true
+		}
+	}
+	return false
 }

@@ -460,8 +460,12 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		add("status", a.Status+" "+a.CloseNote)
 		add("prepared", a.CreatedAt+" by "+a.CreatedBy)
 		add("give the participant", "vhwb show "+a.ID+" --raw")
-		for _, l := range view.AssignmentSince(sess.Store, a).Lines {
+		as := view.AssignmentSince(sess.Store, a)
+		for _, l := range as.Lines {
 			add("since then", l)
+		}
+		for _, l := range as.Now {
+			add("now", l)
 		}
 		text("The package that was handed over")
 	case 'R':
@@ -484,7 +488,7 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 			add("owner's reading", view.ReadingLine(rc, cur))
 		}
 		if l := view.ResultNow(res, recs, cur); l != "" {
-			add("since then", l)
+			add("now", l)
 		}
 		for _, l := range view.ResultLater(sess.Store, res, true, false) {
 			add("since then", l)

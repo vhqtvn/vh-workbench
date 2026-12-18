@@ -395,8 +395,10 @@ func shellQuote(s string) string {
 func entries(o *view.Overview, es []store.Entry, max int) []item {
 	var out []item
 	for _, e := range es {
+		// Name what a decision is on only if that is in this overview: a
+		// private note's id is not to appear in a package.
 		on := ""
-		if e.Kind == "decision" && e.ReID != "" {
+		if e.Kind == "decision" && e.ReID != "" && o.Has(e.ReID) {
 			on = ", on " + e.ReID
 		}
 		out = append(out, item{e.ID, fmt.Sprintf("- %s (%s, %s%s): %s\n", e.ID, e.Author, o.Attribution(e.IntentRev, e.AssignmentID), on, view.Clip(e.Body, max))})
