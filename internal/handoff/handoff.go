@@ -8,6 +8,7 @@
 package handoff
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -35,6 +36,8 @@ type Options struct {
 	OutputTail func(e store.Execution, n int) string
 	// References are repository paths the project file asks to point at.
 	References []string
+	// PatchErr: the working tree was dirty and its diff could not be kept.
+	PatchErr error
 }
 
 type section struct {
@@ -71,8 +74,27 @@ func Build(o *view.Overview, a store.Assignment, opt Options) string {
 	}
 	if len(o.Corrections) > 0 {
 		b.WriteString("## Corrections from the owner (verbatim — these override anything below)\n\n")
+		b.WriteString("All of these are in force. If two of them, or one of them and the objective, seem to conflict, do not choose between them: report `blocked` naming both, or record a proposal.\n\n")
 		for _, e := range o.Corrections {
-			fmt.Fprintf(&b, "- (%s, under r%d) %s\n", e.ID, e.IntentRev, strings.ReplaceAll(e.Body, "\n", "\n  "))
+			tag := fmt.Sprintf("under r%d", e.IntentRev)
+			if e.IntentRev < o.Intent.Rev {
+				tag = fmt.Sprintf("given under r%d, before the current objective; still in force", e.IntentRev)
+			}
+			if e.ReID != "" && ended(o, e.ReID) {
+				tag += ", replaces " + e.ReID
+			}
+			fmt.Fprintf(&b, "- (%s, %s) %s\n", e.ID, tag, strings.ReplaceAll(e.Body, "\n", "\n  "))
+		}
+		b.WriteString("\n")
+	}
+	if len(o.Ended) > 0 {
+		b.WriteString("No longer in force — do not follow these, even if an earlier package or report quotes them:\n\n")
+		for _, x := range o.Ended {
+			how := "replaced by " + x.By
+			if x.How == "withdrawn" {
+				how = "withdrawn by the owner: " + view.Clip(x.Reason, 200)
+			}
+			fmt.Fprintf(&b, "- %s (%s): was \"%s\"\n", x.ID, how, view.Clip(x.Body, 160))
 		}
 		b.WriteString("\n")
 	}
@@ -81,8 +103,15 @@ func Build(o *view.Overview, a store.Assignment, opt Options) string {
 	}
 
 	fmt.Fprintf(&b, "## Source\n\n- Workspace: `%s`\n- Prepared against: `%s`\n", a.Source.Root, a.Source.Short())
-	if a.Source.Dirty {
+	switch {
+	case a.Source.Dirty && a.PatchSHA != "":
 		fmt.Fprintf(&b, "- The working tree had uncommitted changes at handoff (%d untracked file(s)); the tracked diff is kept: `vhwb show %s --patch`\n", a.Source.Untracked, a.ID)
+	case a.Source.Dirty:
+		why := "it was not captured"
+		if opt.PatchErr != nil {
+			why = "capturing it failed: " + view.Clip(opt.PatchErr.Error(), 200)
+		}
+		fmt.Fprintf(&b, "- The working tree had uncommitted changes at handoff (%d untracked file(s)). The diff was NOT kept (%s); only a fingerprint of each changed file is recorded, so this exact source cannot be restored from the workbench.\n", a.Source.Untracked, why)
 	}
 	if a.Source.Branch != "" {
 		b.WriteString("- The branch name is a label and may move; the commit id above is what this assignment means.\n")
@@ -106,6 +135,7 @@ func Build(o *view.Overview, a store.Assignment, opt Options) string {
 		show += " --as " + a.Participant
 	}
 
+	entries := func(es []store.Entry, max int) string { return entries(o, es, max) }
 	decisions := entries(o.Decisions, 400)
 	candidates := entries(o.Candidates, 400)
 	material := resources(o)
@@ -163,6 +193,15 @@ func Build(o *view.Overview, a store.Assignment, opt Options) string {
 	return b.String()
 }
 
+func ended(o *view.Overview, id string) bool {
+	for _, x := range o.Ended {
+		if x.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func protocol(a store.Assignment) string {
 	id := a.ID
 	return fmt.Sprintf(`## How to work with the workbench
@@ -188,10 +227,10 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(view.Clip(s, 80), "'", "'\\''") + "'"
 }
 
-func entries(es []store.Entry, max int) string {
+func entries(o *view.Overview, es []store.Entry, max int) string {
 	var b strings.Builder
 	for _, e := range es {
-		fmt.Fprintf(&b, "- %s (%s, under r%d): %s\n", e.ID, e.Author, e.IntentRev, view.Clip(e.Body, max))
+		fmt.Fprintf(&b, "- %s (%s, %s): %s\n", e.ID, e.Author, o.Attribution(e.IntentRev, e.AssignmentID), view.Clip(e.Body, max))
 	}
 	return b.String()
 }
@@ -227,7 +266,7 @@ func executions(o *view.Overview, tails bool, opt Options) string {
 		if !e.SourceTracked {
 			src = "source not tracked"
 		}
-		fmt.Fprintf(&b, "- %s: `%s` → %s (%s; under r%d)", e.ID, view.Clip(strings.Join(e.Argv, " "), 300), e.Outcome, src, e.IntentRev)
+		fmt.Fprintf(&b, "- %s: `%s` → %s (%s; %s)", e.ID, view.Clip(strings.Join(e.Argv, " "), 300), e.Outcome, src, e.Attribution)
 		if e.Criterion != "" {
 			fmt.Fprintf(&b, "; meant to check: %s", view.Clip(e.Criterion, 300))
 		}
@@ -289,33 +328,51 @@ func short(s string) string {
 type Request struct {
 	WorkID, To, Purpose, Brief, Actor string
 	Budget                            int
+	// Pause, if set, is called at named points ("loaded", "stored") so a
+	// test can let other writers act at exactly that moment.
+	Pause func(step string)
 }
 
-// Create records a new assignment against the current objective and source,
-// renders its package and stores the exact text that was handed over.
+// attempts bounds how often a handoff is rebuilt when the objective keeps
+// changing underneath it. Each attempt costs a store read and a render, not
+// a git call.
+const attempts = 3
+
+// Create prepares an assignment and publishes it in one step.
+//
+// The package is rendered from one read snapshot of the store and stored
+// before anything about the assignment becomes visible; publishing then
+// checks, in the same write that creates the record, that the objective is
+// still the one the package states. If it is not, the package is rebuilt
+// from a fresh snapshot. So a published assignment always has its package,
+// and the package always states the objective the assignment records. An
+// interruption at any point leaves either nothing or a stored package that
+// nothing refers to.
+//
+// No write transaction is held while git runs or the package is rendered.
 func Create(s *workspace.Session, r Request) (store.Assignment, string, error) {
 	if _, ok := Purposes[r.Purpose]; !ok {
 		return store.Assignment{}, "", fmt.Errorf("unknown purpose %q", r.Purpose)
 	}
+	pause := r.Pause
+	if pause == nil {
+		pause = func(string) {}
+	}
 	snap := s.Snapshot()
-	a := store.Assignment{WorkID: r.WorkID, Participant: r.To, Purpose: r.Purpose, Brief: r.Brief, Source: snap, CreatedBy: r.Actor}
+	a := store.Assignment{WorkID: r.WorkID, Participant: strings.Join(strings.Fields(r.To), " "), Purpose: r.Purpose, Brief: r.Brief, Source: snap, CreatedBy: r.Actor}
+	if a.Participant == "" {
+		return a, "", fmt.Errorf("an assignment needs a participant (--to)")
+	}
+	var patchErr error
 	if snap.Git && snap.Dirty {
 		// A commit id says nothing about uncommitted work; keep the diff.
-		if patch, err := gitx.Patch(snap.Root); err == nil {
-			if sha, _, err := s.Artifacts.PutBytes(patch); err == nil {
-				a.PatchSHA = sha
-			}
+		// If it cannot be kept the package says so instead of pointing at it.
+		var patch []byte
+		if patch, patchErr = gitx.Patch(snap.Root); patchErr == nil {
+			a.PatchSHA, _, patchErr = s.Artifacts.PutBytes(patch)
 		}
 	}
-	a, err := s.Store.CreateAssignment(a)
-	if err != nil {
-		return a, "", err
-	}
-	o, err := view.Build(s, r.WorkID, false) // false: private notes never enter a package
-	if err != nil {
-		return a, "", err
-	}
-	opt := Options{Budget: r.Budget, OutputTail: func(e store.Execution, n int) string {
+	opt := Options{Budget: r.Budget, PatchErr: patchErr, OutputTail: func(e store.Execution, n int) string {
 		b, err := s.Artifacts.Read(e.OutputSHA)
 		if err != nil {
 			return ""
@@ -331,14 +388,35 @@ func Create(s *workspace.Session, r Request) (store.Assignment, string, error) {
 	if pf := s.ProjectFile(); pf != nil {
 		opt.References = pf.References
 	}
-	pkg := Build(o, a, opt)
-	sha, _, err := s.Artifacts.PutBytes([]byte(pkg))
+	id, err := s.Store.ReserveID("A")
 	if err != nil {
 		return a, "", err
 	}
-	if err := s.Store.SetAssignmentPackage(a.ID, sha); err != nil {
-		return a, "", err
+	a.ID = id
+	for try := 1; ; try++ {
+		f, err := view.Load(s.Store, r.WorkID)
+		if err != nil {
+			return a, "", err
+		}
+		pause("loaded")
+		o := view.Derive(s, f, snap, false) // false: private notes never enter a package
+		a.IntentRev, a.AsOf = o.Intent.Rev, f.AsOf
+		a.CreatedAt = s.Store.Now().UTC().Format(store.TimeFormat)
+		pkg := Build(o, a, opt)
+		sha, _, err := s.Artifacts.PutBytes([]byte(pkg))
+		if err != nil {
+			return a, "", fmt.Errorf("storing the package failed; no assignment was made: %w", err)
+		}
+		a.PackageSHA = sha
+		pause("stored")
+		pub, err := s.Store.PublishAssignment(a)
+		var conflict *store.RevisionConflict
+		if errors.As(err, &conflict) && try < attempts {
+			continue
+		}
+		if conflict != nil {
+			return a, "", fmt.Errorf("the objective changed %d times while this handoff was being prepared (now r%d); no assignment was made — try again", attempts, conflict.Current.Rev)
+		}
+		return pub, pkg, err
 	}
-	a.PackageSHA = sha
-	return a, pkg, nil
 }

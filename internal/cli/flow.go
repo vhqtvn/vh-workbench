@@ -50,6 +50,9 @@ func cmdHandoff(c *ctx, args []string) error {
 		return err
 	}
 	snap := a.Source
+	if snap.Dirty && a.PatchSHA == "" {
+		fmt.Fprintf(c.errw, "warning: the working tree has uncommitted changes and their diff could not be kept; the package says so\n")
+	}
 	if *outFile != "" {
 		p := *outFile
 		if !filepath.IsAbs(p) {
@@ -71,12 +74,16 @@ type checkReport struct {
 	ObjectiveChanged bool             `json:"objective_changed"`
 	Revisions        []store.Intent   `json:"revisions_since,omitempty"`
 	NewCorrections   []store.Entry    `json:"corrections_since,omitempty"`
-	SourceNow        gitx.Snapshot    `json:"source_now"`
-	SourceRelation   gitx.Relation    `json:"source_relation"`
-	BranchMoved      bool             `json:"branch_moved"`
-	Changed          []string         `json:"files_changed_since_handoff"`
-	ChangedKnown     bool             `json:"files_changed_known"`
-	Reported         []string         `json:"reported"`
+	// Withdrawn: retractions since; each names the correction (re) it ends.
+	Withdrawn []store.Entry `json:"corrections_withdrawn_since,omitempty"`
+	// Replaces: new corrections that replace an earlier correction, and which.
+	Replaces       map[string]string `json:"replaces,omitempty"`
+	SourceNow      gitx.Snapshot     `json:"source_now"`
+	SourceRelation gitx.Relation     `json:"source_relation"`
+	BranchMoved    bool              `json:"branch_moved"`
+	Changed        []string          `json:"files_changed_since_handoff"`
+	ChangedKnown   bool              `json:"files_changed_known"`
+	Reported       []string          `json:"reported"`
 }
 
 func buildCheck(s *workspace.Session, a store.Assignment) (checkReport, error) {
@@ -96,9 +103,23 @@ func buildCheck(s *workspace.Session, a store.Assignment) (checkReport, error) {
 	if err != nil {
 		return r, err
 	}
+	kinds := map[string]string{}
 	for _, e := range es {
-		if e.Kind == "correction" && e.CreatedAt > a.CreatedAt {
+		kinds[e.ID] = e.Kind
+		if store.IDNum(e.ID) <= a.AsOf {
+			continue // the package already reflected it
+		}
+		if e.Kind == "correction" && kinds[e.ReID] == "correction" {
+			if r.Replaces == nil {
+				r.Replaces = map[string]string{}
+			}
+			r.Replaces[e.ID] = e.ReID
+		}
+		switch e.Kind {
+		case "correction":
 			r.NewCorrections = append(r.NewCorrections, e)
+		case "retraction":
+			r.Withdrawn = append(r.Withdrawn, e)
 		}
 	}
 	r.SourceRelation = relation(s, a.Source, r.SourceNow)
@@ -126,7 +147,7 @@ func relation(s *workspace.Session, pinned, now gitx.Snapshot) gitx.Relation {
 
 func cmdCheck(c *ctx, args []string) error {
 	fs := c.flags("check")
-	exit := fs.Bool("exit-code", false, "exit 3 when the objective changed or a correction was added")
+	exit := fs.Bool("exit-code", false, "exit 3 when the objective changed or a correction was added, replaced or withdrawn")
 	pos, _, err := c.parse(args)
 	if err != nil {
 		return err
@@ -146,7 +167,7 @@ func cmdCheck(c *ctx, args []string) error {
 	if err != nil {
 		return err
 	}
-	if *exit && (r.ObjectiveChanged || len(r.NewCorrections) > 0) {
+	if *exit && (r.ObjectiveChanged || len(r.NewCorrections) > 0 || len(r.Withdrawn) > 0) {
 		c.exit = 3
 	}
 	return c.emit(r, func(w io.Writer) {
@@ -165,8 +186,21 @@ func cmdCheck(c *ctx, args []string) error {
 		if len(r.NewCorrections) > 0 {
 			fmt.Fprintf(w, "\nNEW CORRECTIONS FROM THE OWNER since this assignment was prepared:\n")
 			for _, e := range r.NewCorrections {
-				fmt.Fprintf(w, "  %s: %s\n", e.ID, e.Body)
+				re := ""
+				if old := r.Replaces[e.ID]; old != "" {
+					re = " (replaces " + old + " — stop following " + old + ")"
+				}
+				fmt.Fprintf(w, "  %s%s: %s\n", e.ID, re, e.Body)
 			}
+		}
+		if len(r.Withdrawn) > 0 {
+			fmt.Fprintf(w, "\nCORRECTIONS WITHDRAWN by the owner since this assignment was prepared (no longer in force):\n")
+			for _, e := range r.Withdrawn {
+				fmt.Fprintf(w, "  %s, withdrawn by %s: %s\n", e.ReID, e.ID, e.Body)
+			}
+		}
+		if len(r.NewCorrections)+len(r.Withdrawn) > 0 {
+			fmt.Fprintf(w, "If corrections now seem to conflict, do not choose between them: report blocked naming both.\n")
 		}
 		fmt.Fprintf(w, "\nsource at handoff: %s\nsource now:        %s", a.Source.Short(), r.SourceNow.Short())
 		switch r.SourceRelation {

@@ -156,9 +156,20 @@ func addEntry(c *ctx, name, kind string, args []string) error {
 	forA := fs.String("for", "", "the assignment this was produced under")
 	re := fs.String("re", "", "the item this responds to (e.g. a decision on proposal N7)")
 	file := fs.String("file", "", "read the text from a file (- for stdin)")
+	var withdraw *string
+	if kind == "correction" {
+		fs.Lookup("re").Usage = "the correction this one replaces (it is kept, marked as replaced)"
+		withdraw = fs.String("withdraw", "", "withdraw this correction; the text is the reason")
+	}
 	pos, _, err := c.parse(args)
 	if err != nil {
 		return err
+	}
+	if withdraw != nil && *withdraw != "" {
+		if *re != "" {
+			return usageErr("--withdraw and --re: withdraw one correction, or replace it, not both")
+		}
+		kind, *re = "retraction", *withdraw
 	}
 	if kind == "" {
 		if len(pos) == 0 {
@@ -183,7 +194,7 @@ func addEntry(c *ctx, name, kind string, args []string) error {
 	}
 	e.Author = c.actor(s, fallback)
 	switch kind {
-	case "note", "correction", "decision", "outcome":
+	case "note", "correction", "decision", "outcome", "retraction":
 		if e.Author != s.Config.Owner {
 			return fmt.Errorf("a %s carries the owner's authority and you are acting as %q. Record what you think as `vhwb add proposal` or `vhwb add observation`", kind, e.Author)
 		}
@@ -198,7 +209,12 @@ func addEntry(c *ctx, name, kind string, args []string) error {
 		switch kind {
 		case "note":
 			fmt.Fprintf(w, "%s  private note kept on %s. The objective is unchanged (r%d) and no participant will be shown this.\n", e.ID, e.WorkID, e.IntentRev)
+		case "retraction":
+			fmt.Fprintf(w, "%s  %s withdrawn. It stays in the history; handoffs from now on list it as no longer in force, and `vhwb check` tells participants already working.\n", e.ID, e.ReID)
 		case "correction":
+			if e.ReID != "" {
+				fmt.Fprintf(w, "%s  replaces %s (kept, marked as replaced). ", e.ID, e.ReID)
+			}
 			fmt.Fprintf(w, "%s  correction recorded on %s. Every handoff from now on carries it verbatim; `vhwb check` shows it to participants already working.\n", e.ID, e.WorkID)
 		default:
 			fmt.Fprintf(w, "%s  %s recorded on %s by %s (under objective r%d)\n", e.ID, kind, e.WorkID, e.Author, e.IntentRev)

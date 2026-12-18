@@ -194,6 +194,9 @@ func cmdRun(c *ctx, args []string) error {
 	c.exit = exit
 	return c.emit(e, func(w io.Writer) {
 		fmt.Fprintf(c.errw, "-- %s: exit %d, %d bytes of output kept, source %s. Open: vhwb show %s\n", e.ID, exit, size, e.Source.Short(), e.ID)
+		if arev := assignmentRev(s, e.AssignmentID); arev != 0 && arev != e.IntentRev {
+			fmt.Fprintf(c.errw, "-- recorded %s (vhwb check %s)\n", view.Attribution(e.IntentRev, e.AssignmentID, arev), e.AssignmentID)
+		}
 	})
 }
 
@@ -344,12 +347,14 @@ func cmdShow(c *ctx, args []string) error {
 			_, err = c.out.Write(out)
 			return err
 		}
-		v := map[string]any{"execution": e, "outcome": e.Outcome(), "output": string(out)}
+		arev := assignmentRev(s, e.AssignmentID)
+		attr := view.Attribution(e.IntentRev, e.AssignmentID, arev)
+		v := map[string]any{"execution": e, "outcome": e.Outcome(), "output": string(out), "assignment_objective_rev": arev, "attribution": attr}
 		if outErr != nil {
 			v["output_error"] = outErr.Error()
 		}
 		return c.emit(v, func(w io.Writer) {
-			fmt.Fprintf(w, "%s  %s\n  command   %s\n  cwd       %s\n  by        %s, under objective r%d\n  source    %s\n  requested %s  started %s  finished %s\n", e.ID, e.Outcome(), strings.Join(e.Argv, " "), e.Cwd, e.Actor, e.IntentRev, e.Source.Short(), e.RequestedAt, orDash(e.StartedAt), orDash(e.FinishedAt))
+			fmt.Fprintf(w, "%s  %s\n  command   %s\n  cwd       %s\n  by        %s, %s\n  source    %s\n  requested %s  started %s  finished %s\n", e.ID, e.Outcome(), strings.Join(e.Argv, " "), e.Cwd, e.Actor, attr, e.Source.Short(), e.RequestedAt, orDash(e.StartedAt), orDash(e.FinishedAt))
 			if e.Criterion != "" {
 				fmt.Fprintf(w, "  checks    %s\n", e.Criterion)
 			}
@@ -406,7 +411,7 @@ func cmdShow(c *ctx, args []string) error {
 			return fmt.Errorf("%s is a private owner note", id)
 		}
 		return c.emit(e, func(w io.Writer) {
-			fmt.Fprintf(w, "%s  %s by %s at %s (under objective r%d)\n\n%s\n", e.ID, e.Kind, e.Author, e.CreatedAt, e.IntentRev, e.Body)
+			fmt.Fprintf(w, "%s  %s by %s at %s (%s)\n\n%s\n", e.ID, e.Kind, e.Author, e.CreatedAt, entryAttribution(s, e), e.Body)
 		})
 	}
 }
@@ -427,3 +432,19 @@ func flagsBack(c *ctx) []string {
 }
 
 var _ = gitx.Available
+
+// assignmentRev is the objective revision an assignment was issued under, 0 if unknown.
+func assignmentRev(s *workspace.Session, id string) int {
+	if id == "" {
+		return 0
+	}
+	a, err := s.Store.Assignment(id)
+	if err != nil {
+		return 0
+	}
+	return a.IntentRev
+}
+
+func entryAttribution(s *workspace.Session, e store.Entry) string {
+	return view.Attribution(e.IntentRev, e.AssignmentID, assignmentRev(s, e.AssignmentID))
+}

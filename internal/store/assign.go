@@ -23,42 +23,50 @@ type Assignment struct {
 	Source      gitx.Snapshot `json:"source"`
 	PatchSHA    string        `json:"patch_sha,omitempty"`
 	PackageSHA  string        `json:"package_sha,omitempty"`
-	Status      string        `json:"status"`
-	CloseNote   string        `json:"close_note,omitempty"`
-	CreatedBy   string        `json:"created_by"`
-	CreatedAt   string        `json:"created_at"`
+	// AsOf: the package was built from the state in which every record
+	// numbered up to AsOf existed (see Store.AsOf).
+	AsOf      int    `json:"as_of"`
+	Status    string `json:"status"`
+	CloseNote string `json:"close_note,omitempty"`
+	CreatedBy string `json:"created_by"`
+	CreatedAt string `json:"created_at"`
 }
 
 func js(v any) string { b, _ := json.Marshal(v); return string(b) }
 
-// CreateAssignment records the assignment against the objective revision
-// current inside the same transaction, so it cannot be mislabelled by a race.
-func (s *Store) CreateAssignment(a Assignment) (Assignment, error) {
-	// Names are single-line labels; they are printed inline everywhere.
+// PublishAssignment makes a fully prepared assignment exist. Until this
+// call nothing about it is visible; after it, the record, the package it
+// names and the objective revision the package states are all in place.
+//
+// a.ID must come from ReserveID, a.PackageSHA must name a stored package, and
+// a.IntentRev is the revision that package states. If the objective has moved
+// on since the package was built, nothing is written and *RevisionConflict
+// says what is current: build again from a fresh read and retry.
+func (s *Store) PublishAssignment(a Assignment) (Assignment, error) {
 	a.Participant = strings.Join(strings.Fields(a.Participant), " ")
-	if a.Participant == "" {
+	switch {
+	case a.Participant == "":
 		return a, fmt.Errorf("an assignment needs a participant (--to)")
+	case a.ID == "" || a.PackageSHA == "" || a.IntentRev == 0:
+		return a, fmt.Errorf("internal error: assignment published without a reserved id, a stored package or its objective revision")
 	}
 	err := s.tx(func(tx *sql.Tx) error {
 		cur, err := currentIntent(tx, a.WorkID)
 		if err != nil {
 			return err
 		}
-		if a.ID, err = nextID(tx, "A"); err != nil {
-			return err
+		if cur.Rev != a.IntentRev {
+			return &RevisionConflict{Base: a.IntentRev, Current: cur}
 		}
-		a.IntentRev, a.Status, a.CreatedAt = cur.Rev, "open", s.now()
-		_, err = tx.Exec(`INSERT INTO assignment(id,work_id,intent_rev,participant,purpose,brief,source,patch_sha,package_sha,status,created_by,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
-			a.ID, a.WorkID, a.IntentRev, a.Participant, a.Purpose, a.Brief, js(a.Source), a.PatchSHA, a.PackageSHA, a.Status, a.CreatedBy, a.CreatedAt)
+		a.Status = "open"
+		if a.CreatedAt == "" {
+			a.CreatedAt = s.now()
+		}
+		_, err = tx.Exec(`INSERT INTO assignment(id,work_id,intent_rev,participant,purpose,brief,source,patch_sha,package_sha,status,created_by,created_at,as_of) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+			a.ID, a.WorkID, a.IntentRev, a.Participant, a.Purpose, a.Brief, js(a.Source), a.PatchSHA, a.PackageSHA, a.Status, a.CreatedBy, a.CreatedAt, a.AsOf)
 		return err
 	})
 	return a, err
-}
-
-// SetAssignmentPackage records the hash of the context package actually handed over.
-func (s *Store) SetAssignmentPackage(id, sha string) error {
-	_, err := s.db.Exec(`UPDATE assignment SET package_sha=? WHERE id=?`, sha, id)
-	return err
 }
 
 // WithdrawAssignment marks an assignment as no longer expected to report.
@@ -74,12 +82,12 @@ func (s *Store) WithdrawAssignment(id, note string) error {
 	return nil
 }
 
-const assignCols = `id,work_id,intent_rev,participant,purpose,brief,source,patch_sha,package_sha,status,close_note,created_by,created_at`
+const assignCols = `id,work_id,intent_rev,participant,purpose,brief,source,patch_sha,package_sha,as_of,status,close_note,created_by,created_at`
 
 func scanAssign(r interface{ Scan(...any) error }) (Assignment, error) {
 	var a Assignment
 	var src string
-	if err := r.Scan(&a.ID, &a.WorkID, &a.IntentRev, &a.Participant, &a.Purpose, &a.Brief, &src, &a.PatchSHA, &a.PackageSHA, &a.Status, &a.CloseNote, &a.CreatedBy, &a.CreatedAt); err != nil {
+	if err := r.Scan(&a.ID, &a.WorkID, &a.IntentRev, &a.Participant, &a.Purpose, &a.Brief, &src, &a.PatchSHA, &a.PackageSHA, &a.AsOf, &a.Status, &a.CloseNote, &a.CreatedBy, &a.CreatedAt); err != nil {
 		return a, err
 	}
 	if err := json.Unmarshal([]byte(src), &a.Source); err != nil {
@@ -89,7 +97,7 @@ func scanAssign(r interface{ Scan(...any) error }) (Assignment, error) {
 }
 
 func (s *Store) Assignment(id string) (Assignment, error) {
-	a, err := scanAssign(s.db.QueryRow(`SELECT `+assignCols+` FROM assignment WHERE id=?`, id))
+	a, err := scanAssign(s.q.QueryRow(`SELECT `+assignCols+` FROM assignment WHERE id=?`, id))
 	return a, notFound("assignment", id, err)
 }
 
@@ -99,7 +107,7 @@ func (s *Store) Assignments(workID string) ([]Assignment, error) {
 		q += ` WHERE work_id=?`
 		args = append(args, workID)
 	}
-	rows, err := s.db.Query(q+` ORDER BY CAST(substr(id,2) AS INTEGER)`, args...)
+	rows, err := s.q.Query(q+` ORDER BY CAST(substr(id,2) AS INTEGER)`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -221,12 +229,12 @@ func scanResult(r interface{ Scan(...any) error }) (Result, error) {
 }
 
 func (s *Store) Result(id string) (Result, error) {
-	r, err := scanResult(s.db.QueryRow(`SELECT `+resultCols+` FROM result r JOIN assignment a ON a.id=r.assignment_id WHERE r.id=?`, id))
+	r, err := scanResult(s.q.QueryRow(`SELECT `+resultCols+` FROM result r JOIN assignment a ON a.id=r.assignment_id WHERE r.id=?`, id))
 	return r, notFound("result", id, err)
 }
 
 func (s *Store) Results(workID string) ([]Result, error) {
-	rows, err := s.db.Query(`SELECT `+resultCols+` FROM result r JOIN assignment a ON a.id=r.assignment_id WHERE r.work_id=? ORDER BY CAST(substr(r.id,2) AS INTEGER)`, workID)
+	rows, err := s.q.Query(`SELECT `+resultCols+` FROM result r JOIN assignment a ON a.id=r.assignment_id WHERE r.work_id=? ORDER BY CAST(substr(r.id,2) AS INTEGER)`, workID)
 	if err != nil {
 		return nil, err
 	}
@@ -288,7 +296,7 @@ func (s *Store) Reconcile(resultID, verdict, note, actor string) (Reconciliation
 }
 
 func (s *Store) Reconciliations(workID string) ([]Reconciliation, error) {
-	rows, err := s.db.Query(`SELECT c.id,c.result_id,c.intent_rev,c.verdict,c.note,c.author,c.created_at FROM reconciliation c JOIN result r ON r.id=c.result_id WHERE r.work_id=? ORDER BY CAST(substr(c.id,2) AS INTEGER)`, workID)
+	rows, err := s.q.Query(`SELECT c.id,c.result_id,c.intent_rev,c.verdict,c.note,c.author,c.created_at FROM reconciliation c JOIN result r ON r.id=c.result_id WHERE r.work_id=? ORDER BY CAST(substr(c.id,2) AS INTEGER)`, workID)
 	if err != nil {
 		return nil, err
 	}

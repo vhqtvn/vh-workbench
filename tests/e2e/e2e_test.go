@@ -139,7 +139,7 @@ func TestBinaryIsSelfContained(t *testing.T) {
 	has(t, e.ok("version"), "9.9.9-e2e", "abc1234")
 	// Embedded resources work with no source checkout anywhere near.
 	has(t, e.ok("agent", "show"), "name: vhwb", "vhwb report A7")
-	has(t, e.ok("doctor"), "state schema 1", "does not exist yet")
+	has(t, e.ok("doctor"), "state schema 2", "does not exist yet")
 	if _, err := os.Stat(e.home); err == nil {
 		t.Fatal("doctor created the home")
 	}

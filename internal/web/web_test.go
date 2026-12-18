@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/vhqtvn/vh-workbench/internal/handoff"
 	"github.com/vhqtvn/vh-workbench/internal/home"
 	"github.com/vhqtvn/vh-workbench/internal/store"
 	"github.com/vhqtvn/vh-workbench/internal/workspace"
@@ -38,7 +39,10 @@ func setup(t *testing.T) *fixture {
 	}
 	st := sess.Store
 	st.CreateWork("", "the first objective", "owner")
-	a, _ := st.CreateAssignment(store.Assignment{WorkID: "W1", Participant: "agent:a", Purpose: "implement"})
+	a, _, err := handoff.Create(sess, handoff.Request{WorkID: "W1", To: "agent:a", Purpose: "implement", Actor: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	st.AddEntry(store.Entry{WorkID: "W1", Kind: "note", Author: "owner", Body: "PRIVATE-THOUGHT"})
 	st.Revise("W1", 1, "the second objective", "trial", "owner")
 	st.AddResult(store.Result{AssignmentID: a.ID, Status: "done", Body: "<b>claimed</b> result"})

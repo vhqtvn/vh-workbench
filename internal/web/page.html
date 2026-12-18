@@ -51,18 +51,19 @@ code{font:13px ui-monospace,monospace;background:var(--card);border:1px solid va
 <div class="mut">Earlier results are kept and stay attributed to the objective they answered.</div></form></details></div>
 
 {{if $o.Corrections}}<h2>Corrections — given verbatim to every participant</h2><ul class="items">{{range $o.Corrections}}{{template "entry" (dict "P" $p "O" $o "E" .)}}{{end}}</ul>{{end}}
+{{if $o.Ended}}<details><summary>Corrections no longer in force ({{len $o.Ended}})</summary><ul class="items">{{range $o.Ended}}<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a><span class="tag old">{{.How}} by {{.By}}</span>{{if .Reason}}<span class="mut">{{.Reason}}</span>{{end}}<div class="pre">{{.Body}}</div></li>{{end}}</ul></details>{{end}}
 
 {{if $o.Attention}}<h2>May need you</h2><ul class="attn">{{range $o.Attention}}<li>{{.}}</li>{{end}}</ul>{{end}}
 
 <h2>Established — run by the workbench on the source as it is now, or decided by you</h2>
 <ul class="items">
 {{range .Current}}<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a><span class="tag {{if eq .Outcome "exit 0"}}ok{{else}}bad{{end}}">{{.Outcome}}</span>{{if $o.IsNew .ID}}<span class="tag new">new</span>{{end}}
-<div class="pre">{{join .Argv}}</div><div class="mut">{{if .Criterion}}checks: {{.Criterion}} · {{end}}{{.Actor}} · r{{.IntentRev}} · {{when .RequestedAt}} · {{.Source.Short}}</div></li>{{end}}
+<div class="pre">{{join .Argv}}</div><div class="mut">{{if .Criterion}}checks: {{.Criterion}} · {{end}}{{.Actor}} · {{.Attribution}} · {{when .RequestedAt}} · {{.Source.Short}}</div></li>{{end}}
 {{range $o.Decisions}}<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a><span class="tag">decision</span><span class="mut">{{.Author}} · r{{.IntentRev}}{{if .ReID}} · re {{.ReID}}{{end}}</span><div class="pre">{{.Body}}</div></li>{{end}}
 {{range $o.Outcomes}}<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a><span class="tag">outcome</span><span class="mut">{{.Author}} · r{{.IntentRev}}</span><div class="pre">{{.Body}}</div></li>{{end}}
 </ul>
 {{if .Earlier}}<details><summary>{{len .Earlier}} earlier run(s), against source that has since changed</summary><div class="mut">Each held for the source it ran on. Judge from the changed files whether it still holds, or rerun.</div><ul class="items">{{range .Earlier}}<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a><span class="tag {{if eq .Outcome "exit 0"}}ok{{else}}bad{{end}}">{{.Outcome}}</span>{{if $o.IsNew .ID}}<span class="tag new">new</span>{{end}}
-<div class="pre">{{join .Argv}}</div><div class="mut">{{if .Criterion}}checks: {{.Criterion}} · {{end}}{{.Actor}} · r{{.IntentRev}} · {{when .RequestedAt}} · {{.Source.Short}}</div><div class="mut">changed since: {{paths .ChangedSince .ChangedKnown}}</div></li>{{end}}</ul></details>{{end}}
+<div class="pre">{{join .Argv}}</div><div class="mut">{{if .Criterion}}checks: {{.Criterion}} · {{end}}{{.Actor}} · {{.Attribution}} · {{when .RequestedAt}} · {{.Source.Short}}</div><div class="mut">changed since: {{paths .ChangedSince .ChangedKnown}}</div></li>{{end}}</ul></details>{{end}}
 
 {{if or $o.Results $o.Observed}}<h2>Claimed — participants' reports, not independently verified</h2><ul class="items">
 {{range $o.Results}}<li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a><span class="tag">{{.Status}}</span>{{if .Earlier}}<span class="tag old">answers earlier objective r{{.IntentRev}}</span>{{else}}<span class="tag">answers r{{.IntentRev}}</span>{{end}}{{if .Late}}<span class="tag old">arrived after the change</span>{{end}}{{if .Differs}}<span class="tag old">differs from another report</span>{{end}}{{if eq .SourceRelation "diverged"}}<span class="tag bad">source diverged</span>{{end}}{{if $o.IsNew .ID}}<span class="tag new">new</span>{{end}}
@@ -101,7 +102,7 @@ code{font:13px ui-monospace,monospace;background:var(--card);border:1px solid va
 <form method="post" action="{{$p}}/w/{{$o.Work.ID}}/act"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="action" value="seen"><button>mark everything seen</button></form>
 </body></html>{{end}}
 
-{{define "entryInner"}}<a class="id" href="{{.P}}/i/{{.E.ID}}">{{.E.ID}}</a><span class="mut">{{.E.Author}} · r{{.E.IntentRev}} · {{when .E.CreatedAt}}</span>{{if .O.IsNew .E.ID}}<span class="tag new">new</span>{{end}}{{if .E.ReID}}<span class="tag">re {{.E.ReID}}</span>{{end}}<div class="pre">{{.E.Body}}</div>{{end}}
+{{define "entryInner"}}<a class="id" href="{{.P}}/i/{{.E.ID}}">{{.E.ID}}</a><span class="mut">{{.E.Author}} · {{.O.Attribution .E.IntentRev .E.AssignmentID}} · {{when .E.CreatedAt}}</span>{{if .O.IsNew .E.ID}}<span class="tag new">new</span>{{end}}{{if .E.ReID}}<span class="tag">re {{.E.ReID}}</span>{{end}}<div class="pre">{{.E.Body}}</div>{{end}}
 
 {{define "item"}}{{template "head" .}}
 <h1>{{.ID}} <span class="tag">{{.Kind}}</span></h1>

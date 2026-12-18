@@ -49,7 +49,7 @@ func init() {
 		{"status", "", "where am I: project, source, current work, what is open", cmdStatus},
 		{"work", "create|list|show|focus|seen|park|close|reopen ...", "create and inspect work items", cmdWork},
 		{"note", "[W] TEXT", "keep a private thought (never changes the objective, never handed off)", cmdNote},
-		{"correct", "[W] TEXT", "tell every current and future participant something they must respect", cmdCorrect},
+		{"correct", "[W] TEXT | --re N TEXT | --withdraw N REASON", "tell every current and future participant something they must respect; replace or withdraw an earlier correction", cmdCorrect},
 		{"add", "KIND [W] TEXT [--for A] [--re ID]", "record an observation, hypothesis, proposal, decision, candidate or outcome", cmdAdd},
 		{"revise", "[W] TEXT --reason WHY [--base N]", "change the objective (a new revision; history is kept)", cmdRevise},
 		{"handoff", "[W] --to WHO [--purpose P] [--brief TEXT]", "create an assignment and print its context package", cmdHandoff},

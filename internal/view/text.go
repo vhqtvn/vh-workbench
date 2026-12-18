@@ -50,6 +50,22 @@ func Text(o *Overview) string {
 		sec("CORRECTIONS  (given verbatim to every participant)")
 		for _, e := range o.Corrections {
 			fmt.Fprintf(&b, " %s%s  %s\n", mark(e.ID), e.ID, strings.TrimLeft(indent(e.Body, "      "), " "))
+			if e.ReID != "" && o.endedHas(e.ReID) {
+				fmt.Fprintf(&b, "      (replaces %s)\n", e.ReID)
+			}
+			if e.IntentRev < o.Intent.Rev {
+				fmt.Fprintf(&b, "      given under r%d and still in force under r%d: vhwb correct --re %s \"...\" replaces it, vhwb correct --withdraw %s \"why\" ends it\n", e.IntentRev, o.Intent.Rev, e.ID, e.ID)
+			}
+		}
+	}
+	if len(o.Ended) > 0 {
+		sec("NO LONGER IN FORCE  (kept as history; not given as instructions)")
+		for _, x := range o.Ended {
+			how := "replaced by " + x.By
+			if x.How == "withdrawn" {
+				how = fmt.Sprintf("withdrawn (%s): %s", x.By, clip(x.Reason, 120))
+			}
+			fmt.Fprintf(&b, " %s%s  %s — %s\n", mark(x.By), x.ID, clip(x.Body, 100), how)
 		}
 	}
 
@@ -71,7 +87,7 @@ func Text(o *Overview) string {
 			if e.Criterion != "" {
 				line += "  checks: " + clip(e.Criterion, 60)
 			}
-			earlier = append(earlier, line+fmt.Sprintf("  (r%d, was %s)\n        changed since: %s", e.IntentRev, e.Source.Short(), Paths(e.ChangedSince, e.ChangedKnown, 4)))
+			earlier = append(earlier, line+fmt.Sprintf("  (%s, was %s)\n        changed since: %s", e.Attribution, e.Source.Short(), Paths(e.ChangedSince, e.ChangedKnown, 4)))
 			continue
 		}
 		src := "source unchanged since"
@@ -84,7 +100,7 @@ func Text(o *Overview) string {
 		if e.Criterion != "" {
 			line += fmt.Sprintf("\n        checks: %s", clip(e.Criterion, 200))
 		}
-		line += fmt.Sprintf("\n        r%d, by %s, %s; %s", e.IntentRev, e.Actor, when(e.RequestedAt), src)
+		line += fmt.Sprintf("\n        %s, by %s, %s; %s", e.Attribution, e.Actor, when(e.RequestedAt), src)
 		if e.State == "finished" {
 			est = append(est, line)
 			currentRuns++
@@ -123,13 +139,13 @@ func Text(o *Overview) string {
 		claimed = append(claimed, line)
 	}
 	for _, e := range o.Observed {
-		claimed = append(claimed, fmt.Sprintf(" %s%s  observation by %s, r%d: %s", mark(e.ID), e.ID, e.Author, e.IntentRev, clip(e.Body, 200)))
+		claimed = append(claimed, fmt.Sprintf(" %s%s  observation by %s, %s: %s", mark(e.ID), e.ID, e.Author, o.Attribution(e.IntentRev, e.AssignmentID), clip(e.Body, 200)))
 	}
 	for _, e := range o.Hypotheses {
-		open = append(open, fmt.Sprintf(" %s%s  hypothesis by %s, r%d: %s", mark(e.ID), e.ID, e.Author, e.IntentRev, clip(e.Body, 200)))
+		open = append(open, fmt.Sprintf(" %s%s  hypothesis by %s, %s: %s", mark(e.ID), e.ID, e.Author, o.Attribution(e.IntentRev, e.AssignmentID), clip(e.Body, 200)))
 	}
 	for _, e := range o.Proposals {
-		open = append(open, fmt.Sprintf(" %s%s  proposal by %s, r%d: %s", mark(e.ID), e.ID, e.Author, e.IntentRev, clip(e.Body, 200)))
+		open = append(open, fmt.Sprintf(" %s%s  proposal by %s, %s: %s", mark(e.ID), e.ID, e.Author, o.Attribution(e.IntentRev, e.AssignmentID), clip(e.Body, 200)))
 	}
 	for _, a := range o.Assignments {
 		if a.Awaiting {

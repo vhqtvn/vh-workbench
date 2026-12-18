@@ -35,6 +35,9 @@ type AssignmentView struct {
 	Stale    bool     `json:"prepared_for_earlier_objective"`
 	Results  []string `json:"results"`
 	Awaiting bool     `json:"awaiting_report"`
+	// Unprepared: recorded without a package (an interrupted handoff of an
+	// earlier version); never handed to anyone.
+	Unprepared bool `json:"never_prepared,omitempty"`
 }
 
 type ExecView struct {
@@ -50,6 +53,20 @@ type ExecView struct {
 	ChangedSince  []string `json:"changed_since,omitempty"`
 	ChangedKnown  bool     `json:"changed_since_known,omitempty"`
 	OutputMissing bool     `json:"output_missing,omitempty"`
+	// AssignmentRev: the objective revision the assignment this run was
+	// made for was issued under (0 when it was made for none).
+	AssignmentRev int `json:"assignment_objective_rev,omitempty"`
+	// Attribution is the one-line reading of the two revisions.
+	Attribution string `json:"attribution"`
+}
+
+// Ended is a correction that is no longer in force, and what ended it.
+type Ended struct {
+	store.Entry
+	// By is the correction that replaced it or the retraction that withdrew it.
+	By     string `json:"ended_by"`
+	How    string `json:"how"` // replaced | withdrawn
+	Reason string `json:"reason,omitempty"`
 }
 
 type ResourceView struct {
@@ -58,13 +75,15 @@ type ResourceView struct {
 }
 
 type Overview struct {
-	ProjectID   string           `json:"project_id"`
-	ProjectName string           `json:"project_name"`
-	Work        store.Work       `json:"work"`
-	Intent      store.Intent     `json:"objective"`
-	History     []store.Intent   `json:"objective_history"`
-	Source      gitx.Snapshot    `json:"source_now"`
+	ProjectID   string         `json:"project_id"`
+	ProjectName string         `json:"project_name"`
+	Work        store.Work     `json:"work"`
+	Intent      store.Intent   `json:"objective"`
+	History     []store.Intent `json:"objective_history"`
+	Source      gitx.Snapshot  `json:"source_now"`
+	// Corrections in force, oldest first; Ended, those replaced or withdrawn.
 	Corrections []store.Entry    `json:"corrections"`
+	Ended       []Ended          `json:"corrections_no_longer_in_force"`
 	Decisions   []store.Entry    `json:"decisions"`
 	Outcomes    []store.Entry    `json:"outcomes"`
 	Candidates  []store.Entry    `json:"candidates"`
@@ -77,8 +96,35 @@ type Overview struct {
 	Executions  []ExecView       `json:"executions"`
 	Resources   []ResourceView   `json:"resources"`
 	Attention   []string         `json:"attention"`
+	// AsOf: the overview shows every record numbered up to AsOf.
+	AsOf int `json:"as_of"`
 	// New lists ids created since the owner last marked the work as seen.
 	New []string `json:"new_since_seen"`
+
+	assignRev map[string]int
+}
+
+// Attribution says which objective a record bears on. Something done for an
+// assignment serves the objective that assignment was issued under; when a
+// later objective was already current, both are named, so that nobody reads
+// it as evidence about the later one. assignRev 0 means the assignment is
+// not known.
+func Attribution(rev int, assignID string, assignRev int) string {
+	switch {
+	case assignID == "":
+		return fmt.Sprintf("under r%d", rev)
+	case assignRev == rev:
+		return fmt.Sprintf("for %s, under r%d", assignID, rev)
+	case assignRev == 0:
+		return fmt.Sprintf("for %s (its objective is not known), while r%d was current", assignID, rev)
+	default:
+		return fmt.Sprintf("for %s, issued under r%d, while r%d was already current — bears on r%d, not r%d", assignID, assignRev, rev, assignRev, rev)
+	}
+}
+
+// Attribution of a record in this overview (see the package function).
+func (o *Overview) Attribution(rev int, assignID string) string {
+	return Attribution(rev, assignID, o.assignRev[assignID])
 }
 
 func (o *Overview) IsNew(id string) bool {
@@ -119,22 +165,82 @@ func ResourcePath(s *workspace.Session, r store.Resource) string {
 	return filepath.Join(s.Workspace.Path, filepath.FromSlash(r.Ref))
 }
 
+// Facts are the stored records of one work item, read together from one
+// consistent state of the store.
+type Facts struct {
+	// AsOf: every record numbered up to AsOf, and none after, is included.
+	AsOf        int
+	Work        store.Work
+	History     []store.Intent
+	Entries     []store.Entry
+	Results     []store.Result
+	Recs        []store.Reconciliation
+	Assignments []store.Assignment
+	Executions  []store.Execution
+	Resources   []store.Resource
+}
+
+// Load reads every fact about a work item inside one read snapshot, so the
+// objective, the corrections and everything else belong to the same moment
+// even while other processes are writing. It does no git or file work.
+func Load(st *store.Store, workID string) (*Facts, error) {
+	f := &Facts{}
+	err := st.Read(func(r *store.Store) error {
+		var err error
+		if f.AsOf, err = r.AsOf(); err != nil {
+			return err
+		}
+		if f.Work, err = r.Work(workID); err != nil {
+			return err
+		}
+		if f.History, err = r.Intents(workID); err != nil {
+			return err
+		}
+		if f.Entries, err = r.Entries(workID); err != nil {
+			return err
+		}
+		if f.Results, err = r.Results(workID); err != nil {
+			return err
+		}
+		if f.Recs, err = r.Reconciliations(workID); err != nil {
+			return err
+		}
+		if f.Assignments, err = r.Assignments(workID); err != nil {
+			return err
+		}
+		if f.Executions, err = r.Executions(workID); err != nil {
+			return err
+		}
+		f.Resources, err = r.Resources(workID)
+		return err
+	})
+	return f, err
+}
+
 // Build assembles the overview. Private owner notes are included only when
 // private is true; callers preparing material for other participants pass false.
 func Build(s *workspace.Session, workID string, private bool) (*Overview, error) {
-	st := s.Store
-	w, err := st.Work(workID)
+	f, err := Load(s.Store, workID)
 	if err != nil {
 		return nil, err
 	}
+	return Derive(s, f, s.Snapshot(), private), nil
+}
+
+// Derive interprets loaded facts against the source as it is now (src) and
+// the artifacts and files on disk. It reads nothing from the store.
+func Derive(s *workspace.Session, f *Facts, src gitx.Snapshot, private bool) *Overview {
+	w := f.Work
 	// Empty lists are [] in JSON, never null: consumers index them directly.
-	o := &Overview{ProjectID: s.Project.ID, ProjectName: s.Project.Name, Work: w, Source: s.Snapshot(),
-		Corrections: []store.Entry{}, Decisions: []store.Entry{}, Outcomes: []store.Entry{}, Candidates: []store.Entry{},
+	o := &Overview{ProjectID: s.Project.ID, ProjectName: s.Project.Name, Work: w, Source: src, AsOf: f.AsOf,
+		Corrections: []store.Entry{}, Ended: []Ended{}, Decisions: []store.Entry{}, Outcomes: []store.Entry{}, Candidates: []store.Entry{},
 		Observed: []store.Entry{}, Hypotheses: []store.Entry{}, Proposals: []store.Entry{},
 		Assignments: []AssignmentView{}, Results: []ResultView{}, Executions: []ExecView{}, Resources: []ResourceView{},
 		Attention: []string{}, New: []string{}}
-	if o.History, err = st.Intents(workID); err != nil {
-		return nil, err
+	o.History = f.History
+	o.assignRev = map[string]int{}
+	for _, a := range f.Assignments {
+		o.assignRev[a.ID] = a.IntentRev
 	}
 	o.Intent = o.History[len(o.History)-1]
 	cur := o.Intent.Rev
@@ -147,14 +253,25 @@ func Build(s *workspace.Session, workID string, private bool) (*Overview, error)
 		isNew(fmt.Sprintf("r%d", in.Rev), in.CreatedAt)
 	}
 
-	entries, err := st.Entries(workID)
-	if err != nil {
-		return nil, err
-	}
+	entries := f.Entries
 	answered := map[string]bool{}
 	for _, e := range entries {
 		if e.Kind == "decision" && e.ReID != "" {
 			answered[e.ReID] = true
+		}
+	}
+	ended := map[string]Ended{}
+	kinds := map[string]string{}
+	for _, e := range entries {
+		kinds[e.ID] = e.Kind
+		if (e.Kind == "correction" || e.Kind == "retraction") && kinds[e.ReID] == "correction" {
+			if _, done := ended[e.ReID]; !done { // the store refuses a second ending
+				x := Ended{By: e.ID, How: "replaced"}
+				if e.Kind == "retraction" {
+					x.How, x.Reason = "withdrawn", e.Body
+				}
+				ended[e.ReID] = x
+			}
 		}
 	}
 	for _, e := range entries {
@@ -166,7 +283,12 @@ func Build(s *workspace.Session, workID string, private bool) (*Overview, error)
 		case "note":
 			o.Notes = append(o.Notes, e)
 		case "correction":
-			o.Corrections = append(o.Corrections, e)
+			if x, ok := ended[e.ID]; ok {
+				x.Entry = e
+				o.Ended = append(o.Ended, x)
+			} else {
+				o.Corrections = append(o.Corrections, e)
+			}
 		case "decision":
 			o.Decisions = append(o.Decisions, e)
 		case "outcome":
@@ -185,14 +307,7 @@ func Build(s *workspace.Session, workID string, private bool) (*Overview, error)
 		}
 	}
 
-	results, err := st.Results(workID)
-	if err != nil {
-		return nil, err
-	}
-	recs, err := st.Reconciliations(workID)
-	if err != nil {
-		return nil, err
-	}
+	results, recs := f.Results, f.Recs
 	byAssign := map[string][]store.Result{}
 	for _, r := range results {
 		byAssign[r.AssignmentID] = append(byAssign[r.AssignmentID], r)
@@ -221,16 +336,19 @@ func Build(s *workspace.Session, workID string, private bool) (*Overview, error)
 			o.Attention = append(o.Attention, fmt.Sprintf("%s: reported from source that does not contain the commit %s was prepared against", r.ID, r.AssignmentID))
 		}
 	}
-	assigns, err := st.Assignments(workID)
-	if err != nil {
-		return nil, err
-	}
-	for _, a := range assigns {
+	for _, a := range f.Assignments {
 		av := AssignmentView{Assignment: a, Stale: a.IntentRev < cur, Results: []string{}}
 		for _, r := range byAssign[a.ID] {
 			av.Results = append(av.Results, r.ID)
 		}
-		av.Awaiting = a.Status == "open" && len(av.Results) == 0
+		// Earlier versions recorded an assignment first and its package stored
+		// afterwards; an interrupted handoff left one with no package.
+		// Nobody was given it, so nobody is working on it.
+		av.Unprepared = a.PackageSHA == ""
+		av.Awaiting = a.Status == "open" && len(av.Results) == 0 && !av.Unprepared
+		if av.Unprepared && a.Status == "open" {
+			o.Attention = append(o.Attention, fmt.Sprintf("%s: its handoff was interrupted before a package was stored — nobody was given it; withdraw it (vhwb withdraw %s)", a.ID, a.ID))
+		}
 		isNew(a.ID, a.CreatedAt)
 		o.Assignments = append(o.Assignments, av)
 		distinct := map[string]bool{}
@@ -245,12 +363,9 @@ func Build(s *workspace.Session, workID string, private bool) (*Overview, error)
 		}
 	}
 
-	execs, err := st.Executions(workID)
-	if err != nil {
-		return nil, err
-	}
-	for _, e := range execs {
-		ev := ExecView{Execution: e, Outcome: e.Outcome(), SourceCurrent: e.Source.SameSource(o.Source)}
+	for _, e := range f.Executions {
+		ev := ExecView{Execution: e, Outcome: e.Outcome(), SourceCurrent: e.Source.SameSource(o.Source), AssignmentRev: o.assignRev[e.AssignmentID]}
+		ev.Attribution = o.Attribution(e.IntentRev, e.AssignmentID)
 		ev.SourceTracked = e.Source.Git && o.Source.Git
 		if !ev.SourceCurrent && ev.SourceTracked {
 			ev.ChangedSince, ev.ChangedKnown = gitx.Changed(s.Workspace.Path, e.Source, o.Source)
@@ -268,11 +383,7 @@ func Build(s *workspace.Session, workID string, private bool) (*Overview, error)
 		o.Executions = append(o.Executions, ev)
 	}
 
-	ress, err := st.Resources(workID)
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range ress {
+	for _, r := range f.Resources {
 		rv := ResourceView{Resource: r, State: ResourceState(s, r)}
 		if rv.State == "missing" {
 			o.Attention = append(o.Attention, fmt.Sprintf("%s: %s is missing (%s)", r.ID, r.Ref, r.Kind))
@@ -280,7 +391,7 @@ func Build(s *workspace.Session, workID string, private bool) (*Overview, error)
 		isNew(r.ID, r.CreatedAt)
 		o.Resources = append(o.Resources, rv)
 	}
-	return o, nil
+	return o
 }
 
 func clip(s string, n int) string {
@@ -307,4 +418,13 @@ func Paths(paths []string, known bool, max int) string {
 		return strings.Join(paths, ", ")
 	}
 	return fmt.Sprintf("%s and %d more", strings.Join(paths[:max], ", "), len(paths)-max)
+}
+
+func (o *Overview) endedHas(id string) bool {
+	for _, x := range o.Ended {
+		if x.ID == id {
+			return true
+		}
+	}
+	return false
 }

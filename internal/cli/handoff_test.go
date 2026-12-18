@@ -170,3 +170,85 @@ func TestSeenMarker(t *testing.T) {
 		t.Fatalf("new since seen = %v", v["new_since_seen"])
 	}
 }
+
+// An execution made for an assignment issued under r1 while r2 is current
+// keeps both facts, and nothing downstream presents it as bearing on r2.
+func TestEvidenceForAnOldAssignmentIsNotReadAsEvidenceForTheNewObjective(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "first objective")
+	e.ok(dir, "handoff", "--to", "agent:a") // A2 under r1
+	e.ok(dir, "revise", "--reason", "narrowed", "second objective")
+	_, stderr, code := e.run(dir, "run", "--quiet", "--as", "agent:a", "--for", "A2", "--checks", "parser accepts input", "--", "true")
+	if code != 0 {
+		t.Fatalf("run failed: %s", stderr)
+	}
+	mustContain(t, stderr, "for A2, issued under r1, while r2 was already current")
+	e.ok(dir, "add", "observation", "--as", "agent:a", "--for", "A2", "parser is fine")
+	e.run(dir, "run", "--quiet", "--", "true") // owner's own run, no assignment
+
+	v := e.js(dir, "work", "show")
+	x := at(v, "executions", 0)
+	if num(x, "objective_rev_at_request") != 2 || num(x, "assignment_objective_rev") != 1 || !strings.Contains(str(x, "attribution"), "bears on r1, not r2") {
+		t.Fatalf("execution for an r1 assignment is not attributed to r1: %v", x)
+	}
+	if y := at(v, "executions", 1); num(y, "assignment_objective_rev") != 0 || str(y, "attribution") != "under r2" {
+		t.Fatalf("an unassigned run is misattributed: %v", y)
+	}
+	mustContain(t, e.ok(dir, "work", "show"), "for A2, issued under r1")
+	mustContain(t, e.ok(dir, "show", "X3"), "for A2, issued under r1")
+	mustContain(t, e.ok(dir, "show", "N4"), "for A2, issued under r1")
+
+	// The next participant is not told X3 was done under r2.
+	pkg := str(e.js(dir, "handoff", "--to", "agent:b"), "package")
+	mustContain(t, pkg, "X3: `true` → exit 0", "for A2, issued under r1, while r2 was already current — bears on r1, not r2", "N4 (agent:a, for A2, issued under r1")
+	mustNotContain(t, pkg, "X3: `true` → exit 0 (same source as now; under r2)")
+
+	// A run for an assignment issued under the current objective says so plainly.
+	e.run(dir, "run", "--quiet", "--as", "agent:b", "--for", "A6", "--", "true")
+	if got := str(e.js(dir, "work", "show"), "executions", 2, "attribution"); got != "for A6, under r2" {
+		t.Fatalf("current assignment run attributed as %q", got)
+	}
+}
+
+// The owner ends a correction explicitly; nothing ends one implicitly, and
+// the history of what was said stays readable.
+func TestCorrectionsAreReplacedOrWithdrawnExplicitly(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "store dates")
+	e.ok(dir, "handoff", "--to", "agent:a")          // A2
+	e.ok(dir, "correct", "use the local timezone")   // N3
+	e.ok(dir, "correct", "never log customer names") // N4
+	e.ok(dir, "revise", "store dates and times")     // r2: does not end N3 or N4
+	if v := e.js(dir, "work", "show"); len(list(v, "corrections")) != 2 {
+		t.Fatalf("a revision ended corrections: %v", list(v, "corrections"))
+	}
+	mustContain(t, e.ok(dir, "work", "show"), "given under r1 and still in force under r2")
+
+	mustContain(t, e.ok(dir, "correct", "--re", "N3", "use UTC everywhere"), "replaces N3")                       // N5
+	mustContain(t, e.ok(dir, "correct", "--withdraw", "N4", "covered by the logging policy now"), "N4 withdrawn") // N6
+	// An ended correction cannot be ended again, and only corrections can be withdrawn.
+	mustContain(t, e.fails(1, dir, "correct", "--re", "N3", "something else"), "N3 is no longer in force (replaced by N5)")
+	mustContain(t, e.fails(1, dir, "correct", "--withdraw", "N4", "again"), "withdrawn by N6")
+	e.ok(dir, "add", "observation", "--as", "agent:a", "--for", "A2", "slow") // N7
+	mustContain(t, e.fails(1, dir, "correct", "--withdraw", "N7", "x"), "only corrections are withdrawn")
+	// Only the owner can end a correction.
+	e.fails(1, dir, "correct", "--as", "agent:a", "--withdraw", "N5", "I disagree")
+
+	v := e.js(dir, "work", "show")
+	if c := list(v, "corrections"); len(c) != 1 || str(c[0], "id") != "N5" {
+		t.Fatalf("in force: %v", c)
+	}
+	ended := list(v, "corrections_no_longer_in_force")
+	if len(ended) != 2 || str(ended[0], "how") != "replaced" || str(ended[1], "reason") != "covered by the logging policy now" {
+		t.Fatalf("ended: %v", ended)
+	}
+
+	// The participant who started before all this is told.
+	c := e.ok(dir, "check", "A2")
+	mustContain(t, c, "N5 (replaces N3 — stop following N3): use UTC everywhere", "N4, withdrawn by N6: covered by the logging policy now", "do not choose between them")
+	// A new participant gets only what is in force as instructions.
+	pkg := str(e.js(dir, "handoff", "--to", "agent:b", "--purpose", "investigate"), "package")
+	mustContain(t, pkg, "(N5, under r2, replaces N3) use UTC everywhere", "do not choose between them",
+		"N3 (replaced by N5)", "N4 (withdrawn by the owner: covered by the logging policy now)")
+	mustNotContain(t, pkg, "- (N3", "- (N4")
+}

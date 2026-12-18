@@ -32,10 +32,13 @@ type Execution struct {
 	OutputSize   int64         `json:"output_size,omitempty"`
 	Source       gitx.Snapshot `json:"source"`
 	Actor        string        `json:"actor"`
-	IntentRev    int           `json:"intent_rev"`
-	RequestedAt  string        `json:"requested_at"`
-	StartedAt    string        `json:"started_at,omitempty"`
-	FinishedAt   string        `json:"finished_at,omitempty"`
+	// IntentRev is the objective current when the run was requested. For a
+	// run made for an assignment that is not what the run was meant to serve:
+	// the assignment's own revision is (see view.Attribution).
+	IntentRev   int    `json:"objective_rev_at_request"`
+	RequestedAt string `json:"requested_at"`
+	StartedAt   string `json:"started_at,omitempty"`
+	FinishedAt  string `json:"finished_at,omitempty"`
 }
 
 // Outcome summarises what is actually known about the execution.
@@ -120,12 +123,12 @@ func scanExec(r interface{ Scan(...any) error }) (Execution, error) {
 }
 
 func (s *Store) Execution(id string) (Execution, error) {
-	e, err := scanExec(s.db.QueryRow(`SELECT `+execCols+` FROM execution WHERE id=?`, id))
+	e, err := scanExec(s.q.QueryRow(`SELECT `+execCols+` FROM execution WHERE id=?`, id))
 	return e, notFound("execution", id, err)
 }
 
 func (s *Store) Executions(workID string) ([]Execution, error) {
-	rows, err := s.db.Query(`SELECT `+execCols+` FROM execution WHERE work_id=? ORDER BY CAST(substr(id,2) AS INTEGER)`, workID)
+	rows, err := s.q.Query(`SELECT `+execCols+` FROM execution WHERE work_id=? ORDER BY CAST(substr(id,2) AS INTEGER)`, workID)
 	if err != nil {
 		return nil, err
 	}
@@ -187,12 +190,12 @@ func scanRes(r interface{ Scan(...any) error }) (Resource, error) {
 }
 
 func (s *Store) Resource(id string) (Resource, error) {
-	r, err := scanRes(s.db.QueryRow(`SELECT `+resCols+` FROM resource WHERE id=?`, id))
+	r, err := scanRes(s.q.QueryRow(`SELECT `+resCols+` FROM resource WHERE id=?`, id))
 	return r, notFound("resource", id, err)
 }
 
 func (s *Store) Resources(workID string) ([]Resource, error) {
-	rows, err := s.db.Query(`SELECT `+resCols+` FROM resource WHERE work_id=? ORDER BY CAST(substr(id,2) AS INTEGER)`, workID)
+	rows, err := s.q.Query(`SELECT `+resCols+` FROM resource WHERE work_id=? ORDER BY CAST(substr(id,2) AS INTEGER)`, workID)
 	if err != nil {
 		return nil, err
 	}

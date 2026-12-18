@@ -2,6 +2,7 @@ package cli
 
 import (
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -341,7 +342,7 @@ func TestCorruptAndUnsupportedStateIsReportedAndLeftAlone(t *testing.T) {
 		t.Fatalf("doctor did not fail on the unsupported store (exit %d):\n%s", code, out)
 	}
 	db, _ = sql.Open("sqlite", path)
-	db.Exec(`PRAGMA user_version = 1`)
+	db.Exec(fmt.Sprintf(`PRAGMA user_version = %d`, store.SchemaVersion()))
 	db.Close()
 	mustContain(t, e.ok(dir, "work", "show"), "precious work")
 

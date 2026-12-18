@@ -1,0 +1,243 @@
+package handoff
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/vhqtvn/vh-workbench/internal/home"
+	"github.com/vhqtvn/vh-workbench/internal/store"
+	"github.com/vhqtvn/vh-workbench/internal/view"
+	"github.com/vhqtvn/vh-workbench/internal/workspace"
+)
+
+// These tests control the interleaving exactly: Create stops at a named
+// point and another connection to the same store — standing in for another
+// vhwb process — writes at that moment. No timing, no retries in the test.
+
+func setup(t *testing.T) (*workspace.Session, *store.Store) {
+	t.Helper()
+	base := t.TempDir()
+	dir := filepath.Join(base, "proj")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s, err := workspace.Init(home.Home{Root: filepath.Join(base, "home")}, dir, workspace.InitOptions{Name: "proj"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	if _, _, err := s.Store.CreateWork("", "OBJECTIVE-R1", "owner"); err != nil {
+		t.Fatal(err)
+	}
+	other, err := store.Open(s.Store.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { other.Close() })
+	return s, other
+}
+
+var objectiveLine = regexp.MustCompile(`(?m)^## Objective \(revision r(\d+)[^\n]*\n\n([^\n]*)`)
+
+// statedObjective is what the package tells the participant.
+func statedObjective(t *testing.T, pkg string) (int, string) {
+	t.Helper()
+	m := objectiveLine.FindStringSubmatch(pkg)
+	if m == nil {
+		t.Fatalf("package states no objective:\n%s", pkg)
+	}
+	n, _ := strconv.Atoi(m[1])
+	return n, m[2]
+}
+
+// published returns the assignments another process can see, and checks
+// that each names a stored package that states the recorded objective.
+func published(t *testing.T, s *workspace.Session, other *store.Store) []store.Assignment {
+	t.Helper()
+	as, err := other.Assignments("W1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range as {
+		b, err := s.Artifacts.Read(a.PackageSHA)
+		if err != nil {
+			t.Fatalf("%s is visible but its package is not stored: %v", a.ID, err)
+		}
+		if rev, _ := statedObjective(t, string(b)); rev != a.IntentRev {
+			t.Fatalf("%s is recorded under r%d but its package states r%d", a.ID, a.IntentRev, rev)
+		}
+	}
+	return as
+}
+
+func TestRevisionAtEveryStepOfAHandoffYieldsAConsistentAssignment(t *testing.T) {
+	for _, step := range []string{"loaded", "stored"} {
+		t.Run(step, func(t *testing.T) {
+			s, other := setup(t)
+			revised := false
+			pause := func(at string) {
+				if at == step && !revised {
+					revised = true
+					if _, err := other.Revise("W1", 1, "OBJECTIVE-R2", "changed mid-handoff", "owner"); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			a, pkg, err := Create(s, Request{WorkID: "W1", To: "agent:a", Purpose: "implement", Actor: "owner", Pause: pause})
+			if err != nil {
+				t.Fatal(err)
+			}
+			rev, text := statedObjective(t, pkg)
+			if a.IntentRev != 2 || rev != 2 || text != "OBJECTIVE-R2" {
+				t.Fatalf("assignment r%d, package r%d %q; want both r2 OBJECTIVE-R2", a.IntentRev, rev, text)
+			}
+			if as := published(t, s, other); len(as) != 1 || as[0].ID != a.ID {
+				t.Fatalf("want exactly %s published, got %+v", a.ID, as)
+			}
+		})
+	}
+}
+
+func TestAnAssignmentIsInvisibleUntilItsPackageIsStored(t *testing.T) {
+	s, other := setup(t)
+	seen := map[string]int{}
+	pause := func(at string) {
+		as, err := other.Assignments("W1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		seen[at] = len(as)
+	}
+	if _, _, err := Create(s, Request{WorkID: "W1", To: "agent:a", Purpose: "implement", Actor: "owner", Pause: pause}); err != nil {
+		t.Fatal(err)
+	}
+	if seen["loaded"] != 0 || seen["stored"] != 0 {
+		t.Fatalf("another process saw an assignment before it was published: %v", seen)
+	}
+	if as := published(t, s, other); len(as) != 1 {
+		t.Fatalf("want one assignment after publication, got %d", len(as))
+	}
+	f, _ := view.Load(other, "W1")
+	o := view.Derive(s, f, s.Snapshot(), false)
+	if !o.Assignments[0].Awaiting {
+		t.Fatalf("a published assignment should be awaiting its report")
+	}
+}
+
+func TestInterruptedHandoffLeavesNothingBehind(t *testing.T) {
+	for _, step := range []string{"loaded", "stored"} {
+		t.Run(step, func(t *testing.T) {
+			s, other := setup(t)
+			crash := errors.New("process killed")
+			func() {
+				defer func() {
+					if r := recover(); r != crash {
+						panic(r)
+					}
+				}()
+				Create(s, Request{WorkID: "W1", To: "agent:a", Purpose: "implement", Actor: "owner", Pause: func(at string) {
+					if at == step {
+						panic(crash)
+					}
+				}})
+			}()
+			if as := published(t, s, other); len(as) != 0 {
+				t.Fatalf("an interrupted handoff left %d assignment(s) that look handed over", len(as))
+			}
+			f, _ := view.Load(other, "W1")
+			o := view.Derive(s, f, s.Snapshot(), false)
+			for _, at := range o.Attention {
+				if strings.Contains(at, "has not reported") {
+					t.Fatalf("an interrupted handoff appears as awaiting a participant: %q", at)
+				}
+			}
+		})
+	}
+}
+
+func TestObjectiveThatKeepsChangingFailsTheHandoffCleanly(t *testing.T) {
+	s, other := setup(t)
+	pause := func(at string) {
+		if at == "stored" {
+			cur, _ := other.Intents("W1")
+			if _, err := other.Revise("W1", len(cur), "OBJECTIVE-AGAIN", "", "owner"); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	_, _, err := Create(s, Request{WorkID: "W1", To: "agent:a", Purpose: "implement", Actor: "owner", Pause: pause})
+	if err == nil || !strings.Contains(err.Error(), "no assignment was made") {
+		t.Fatalf("want a clean failure, got %v", err)
+	}
+	if as := published(t, s, other); len(as) != 0 {
+		t.Fatalf("a failed handoff published %d assignment(s)", len(as))
+	}
+}
+
+func TestUnstorablePackagePublishesNothing(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permissions do not stop root")
+	}
+	s, other := setup(t)
+	os.MkdirAll(s.Artifacts.Dir, 0o700)
+	if err := os.Chmod(s.Artifacts.Dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	defer os.Chmod(s.Artifacts.Dir, 0o700)
+	_, _, err := Create(s, Request{WorkID: "W1", To: "agent:a", Purpose: "implement", Actor: "owner"})
+	if err == nil || !strings.Contains(err.Error(), "no assignment was made") {
+		t.Fatalf("want a refusal naming that nothing was made, got %v", err)
+	}
+	if as := published(t, s, other); len(as) != 0 {
+		t.Fatalf("an unstored package was published as %d assignment(s)", len(as))
+	}
+}
+
+// A correction made while the package is being prepared is either in the
+// package or reported by `check` as new — never neither.
+func TestCorrectionDuringHandoffIsInThePackageOrReportedAsNew(t *testing.T) {
+	for _, step := range []string{"loaded", "stored"} {
+		t.Run(step, func(t *testing.T) {
+			s, other := setup(t)
+			var c store.Entry
+			pause := func(at string) {
+				if at == step && c.ID == "" {
+					var err error
+					if c, err = other.AddEntry(store.Entry{WorkID: "W1", Kind: "correction", Author: "owner", Body: "CORRECTION-MID-HANDOFF"}); err != nil {
+						t.Fatal(err)
+					}
+				}
+			}
+			a, pkg, err := Create(s, Request{WorkID: "W1", To: "agent:a", Purpose: "implement", Actor: "owner", Pause: pause})
+			if err != nil {
+				t.Fatal(err)
+			}
+			inPackage := strings.Contains(pkg, "CORRECTION-MID-HANDOFF")
+			newSince := store.IDNum(c.ID) > a.AsOf
+			if inPackage == newSince {
+				t.Fatalf("correction %s: in package %v, counted as new since %s (as_of %d) %v — exactly one must hold", c.ID, inPackage, a.ID, a.AsOf, newSince)
+			}
+		})
+	}
+}
+
+func TestPackageDoesNotClaimAPatchThatWasNotKept(t *testing.T) {
+	s, _ := setup(t)
+	f, _ := view.Load(s.Store, "W1")
+	o := view.Derive(s, f, s.Snapshot(), false)
+	a := store.Assignment{ID: "A9", WorkID: "W1", Participant: "agent:a", Purpose: "implement"}
+	a.Source.Git, a.Source.Dirty, a.Source.Head, a.Source.DirtyHash = true, true, strings.Repeat("c", 40), strings.Repeat("d", 64)
+	pkg := Build(o, a, Options{PatchErr: errors.New("disk full")})
+	if strings.Contains(pkg, "--patch") || !strings.Contains(pkg, "NOT kept") || !strings.Contains(pkg, "disk full") {
+		t.Fatalf("package misdescribes a missing patch:\n%s", pkg)
+	}
+	a.PatchSHA = "abc"
+	if pkg := Build(o, a, Options{}); !strings.Contains(pkg, "vhwb show A9 --patch") {
+		t.Fatalf("package does not point at a kept patch:\n%s", pkg)
+	}
+}

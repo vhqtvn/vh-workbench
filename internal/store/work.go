@@ -87,7 +87,7 @@ func firstLine(s string, max int) string {
 }
 
 func (s *Store) Work(id string) (Work, error) {
-	w, err := scanWork(s.db.QueryRow(`SELECT `+workCols+` FROM work WHERE id=?`, id))
+	w, err := scanWork(s.q.QueryRow(`SELECT `+workCols+` FROM work WHERE id=?`, id))
 	return w, notFound("work", id, err)
 }
 
@@ -96,7 +96,7 @@ func (s *Store) Works(includeClosed bool) ([]Work, error) {
 	if !includeClosed {
 		q += ` WHERE status != 'closed'`
 	}
-	rows, err := s.db.Query(q + ` ORDER BY CAST(substr(id,2) AS INTEGER)`)
+	rows, err := s.q.Query(q + ` ORDER BY CAST(substr(id,2) AS INTEGER)`)
 	if err != nil {
 		return nil, err
 	}
@@ -154,10 +154,10 @@ func currentIntent(q interface {
 	return i, notFound("work", workID, err)
 }
 
-func (s *Store) CurrentIntent(workID string) (Intent, error) { return currentIntent(s.db, workID) }
+func (s *Store) CurrentIntent(workID string) (Intent, error) { return currentIntent(s.q, workID) }
 
 func (s *Store) Intents(workID string) ([]Intent, error) {
-	rows, err := s.db.Query(`SELECT `+intentCols+` FROM intent WHERE work_id=? ORDER BY rev`, workID)
+	rows, err := s.q.Query(`SELECT `+intentCols+` FROM intent WHERE work_id=? ORDER BY rev`, workID)
 	if err != nil {
 		return nil, err
 	}
@@ -201,7 +201,12 @@ func (s *Store) Revise(workID string, base int, text, reason, actor string) (Int
 // Entry kinds. A note is the owner's private thought; a correction is the
 // owner speaking to every future participant; the rest are attributed claims
 // or choices.
-var EntryKinds = []string{"note", "correction", "observation", "hypothesis", "proposal", "decision", "candidate", "outcome"}
+var EntryKinds = []string{"note", "correction", "observation", "hypothesis", "proposal", "decision", "candidate", "outcome", "retraction"}
+
+// A correction whose re_id names another correction replaces it; a
+// retraction (re_id, body = the reason) withdraws one. Either way the earlier
+// correction is kept and shown as no longer in force. Nothing else ends a
+// correction: a new objective revision does not.
 
 type Entry struct {
 	ID           string `json:"id"`
@@ -238,6 +243,9 @@ func (s *Store) AddEntry(e Entry) (Entry, error) {
 		if err != nil {
 			return err
 		}
+		if err := endsCorrection(tx, e); err != nil {
+			return err
+		}
 		if e.ID, err = nextID(tx, "N"); err != nil {
 			return err
 		}
@@ -247,6 +255,49 @@ func (s *Store) AddEntry(e Entry) (Entry, error) {
 		return err
 	})
 	return e, err
+}
+
+// endsCorrection checks, inside the writing transaction, that an entry which
+// replaces or withdraws a correction names one that is still in force on the
+// same work item. Two owners' edits racing to end the same correction cannot
+// both succeed.
+func endsCorrection(tx *sql.Tx, e Entry) error {
+	if e.Kind == "retraction" && e.ReID == "" {
+		return fmt.Errorf("a retraction must name the correction it withdraws")
+	}
+	if e.ReID == "" || (e.Kind != "retraction" && e.Kind != "correction") {
+		return nil
+	}
+	var kind, work string
+	err := tx.QueryRow(`SELECT kind, work_id FROM entry WHERE id=?`, e.ReID).Scan(&kind, &work)
+	if err == sql.ErrNoRows {
+		return fmt.Errorf("%s not found", e.ReID)
+	}
+	if err != nil {
+		return err
+	}
+	if kind != "correction" {
+		if e.Kind == "retraction" {
+			return fmt.Errorf("%s is a %s, not a correction; only corrections are withdrawn", e.ReID, kind)
+		}
+		return nil // a correction responding to a proposal or observation
+	}
+	if work != e.WorkID {
+		return fmt.Errorf("%s belongs to %s, not %s", e.ReID, work, e.WorkID)
+	}
+	var by, byKind string
+	err = tx.QueryRow(`SELECT id, kind FROM entry WHERE re_id=? AND kind IN ('correction','retraction') ORDER BY CAST(substr(id,2) AS INTEGER) LIMIT 1`, e.ReID).Scan(&by, &byKind)
+	if err == nil {
+		how := "replaced by"
+		if byKind == "retraction" {
+			how = "withdrawn by"
+		}
+		return fmt.Errorf("%s is no longer in force (%s %s); replace or withdraw %s instead, or give a new correction", e.ReID, how, by, by)
+	}
+	if err != sql.ErrNoRows {
+		return err
+	}
+	return nil
 }
 
 func nullStr(s string) any {
@@ -265,7 +316,7 @@ func scanEntry(r interface{ Scan(...any) error }) (Entry, error) {
 }
 
 func (s *Store) Entries(workID string) ([]Entry, error) {
-	rows, err := s.db.Query(`SELECT `+entryCols+` FROM entry WHERE work_id=? ORDER BY CAST(substr(id,2) AS INTEGER)`, workID)
+	rows, err := s.q.Query(`SELECT `+entryCols+` FROM entry WHERE work_id=? ORDER BY CAST(substr(id,2) AS INTEGER)`, workID)
 	if err != nil {
 		return nil, err
 	}
@@ -282,6 +333,6 @@ func (s *Store) Entries(workID string) ([]Entry, error) {
 }
 
 func (s *Store) Entry(id string) (Entry, error) {
-	e, err := scanEntry(s.db.QueryRow(`SELECT `+entryCols+` FROM entry WHERE id=?`, id))
+	e, err := scanEntry(s.q.QueryRow(`SELECT `+entryCols+` FROM entry WHERE id=?`, id))
 	return e, notFound("entry", id, err)
 }

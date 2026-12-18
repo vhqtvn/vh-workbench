@@ -100,7 +100,7 @@ func TestEarlierSourceEvidenceIsCompactAndSeparate(t *testing.T) {
 		for _, l := range strings.Split(old, "\n") {
 			if strings.Contains(l, id+"  exit 0") {
 				n++
-				if !strings.Contains(l, "(r1, was ") {
+				if !strings.Contains(l, "r1, was ") {
 					t.Fatalf("%s does not say which source it ran against: %q", id, l)
 				}
 			}

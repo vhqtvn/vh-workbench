@@ -474,7 +474,7 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		for _, in := range e.Inputs {
 			add("input", fmt.Sprintf("%s sha256:%s", in.Path, in.SHA256))
 		}
-		add("by", fmt.Sprintf("%s under objective r%d %s", e.Actor, e.IntentRev, e.AssignmentID))
+		add("by", e.Actor+", "+attribution(sess, e.IntentRev, e.AssignmentID))
 		add("source", e.Source.Short())
 		add("requested / started / finished", e.RequestedAt+" / "+e.StartedAt+" / "+e.FinishedAt)
 		text("Captured output")
@@ -512,7 +512,7 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		}
 		workID, d.Kind = e.WorkID, e.Kind
 		add("by", e.Author)
-		add("when", fmt.Sprintf("%s, under objective r%d", e.CreatedAt, e.IntentRev))
+		add("when", e.CreatedAt+", "+attribution(sess, e.IntentRev, e.AssignmentID))
 		add("re", e.ReID)
 		d.HasText, d.TextTitle, d.Text = true, e.Kind, e.Body
 	default:
@@ -576,4 +576,15 @@ func (s *Server) frame(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	}
 	w.Write(b)
+}
+
+// attribution reads a record's revision against the assignment it was for.
+func attribution(sess *workspace.Session, rev int, assignID string) string {
+	arev := 0
+	if assignID != "" {
+		if a, err := sess.Store.Assignment(assignID); err == nil {
+			arev = a.IntentRev
+		}
+	}
+	return view.Attribution(rev, assignID, arev)
 }

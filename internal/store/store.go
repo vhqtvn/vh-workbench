@@ -31,7 +31,9 @@ var (
 )
 
 type Store struct {
-	db   *sql.DB
+	db   *sql.DB // writes: every transaction takes the write lock at BEGIN
+	rdb  *sql.DB // snapshots: deferred transactions that only read (opened on first use)
+	q    querier // where reads go: db, or the transaction of a snapshot
 	Path string
 	// Now is replaceable so tests can order events deterministically.
 	Now func() time.Time
@@ -96,7 +98,7 @@ func open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{db: db, Path: path, Now: time.Now}
+	s := &Store{db: db, q: db, Path: path, Now: time.Now}
 	var v int
 	if err := db.QueryRow(`PRAGMA user_version`).Scan(&v); err != nil {
 		db.Close()
@@ -137,12 +139,85 @@ func open(path string) (*Store, error) {
 	return s, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Close() error {
+	if s.rdb != nil {
+		s.rdb.Close()
+	}
+	return s.db.Close()
+}
+
+type querier interface {
+	Query(string, ...any) (*sql.Rows, error)
+	QueryRow(string, ...any) *sql.Row
+}
+
+// Read runs fn with a view of the store in which every read sees the same
+// committed state, however many queries fn makes and whatever other
+// processes commit meanwhile. It holds no write lock (SQLite WAL snapshot),
+// so slow work inside fn delays nobody; still, keep git and file work out.
+// The *Store passed to fn is for reading only.
+func (s *Store) Read(fn func(r *Store) error) error {
+	if s.rdb == nil {
+		q := url.Values{}
+		q.Add("_pragma", "busy_timeout(10000)")
+		q.Add("_pragma", "foreign_keys(1)")
+		q.Set("_txlock", "deferred")
+		rdb, err := sql.Open("sqlite", "file:"+s.Path+"?"+q.Encode())
+		if err != nil {
+			return err
+		}
+		rdb.SetMaxOpenConns(1)
+		s.rdb = rdb
+	}
+	tx, err := s.rdb.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	r := *s
+	r.q = tx
+	return fn(&r)
+}
+
+// AsOf identifies the committed state a reader sees: every work item, entry,
+// assignment, result, execution and attachment has an id number at or below
+// it exactly when it existed then. (Revisions and status updates are not
+// numbered; compare those by revision.)
+func (s *Store) AsOf() (int, error) {
+	var n int
+	err := s.q.QueryRow(`SELECT n FROM seq`).Scan(&n)
+	return n, err
+}
+
+// IDNum is the number part of an id such as N12.
+func IDNum(id string) int {
+	n := 0
+	for _, r := range id[min(1, len(id)):] {
+		if r < '0' || r > '9' {
+			return 0
+		}
+		n = n*10 + int(r-'0')
+	}
+	return n
+}
+
+// ReserveID allocates an id in a transaction of its own, for a record that
+// will be inserted later only if everything it refers to was stored. An id
+// that is never used leaves a gap; nothing else.
+func (s *Store) ReserveID(prefix string) (string, error) {
+	var id string
+	err := s.tx(func(tx *sql.Tx) error {
+		var err error
+		id, err = nextID(tx, prefix)
+		return err
+	})
+	return id, err
+}
 
 // ProjectID is the project this store was created for.
 func (s *Store) ProjectID() (string, error) {
 	var id string
-	err := s.db.QueryRow(`SELECT value FROM meta WHERE key='project_id'`).Scan(&id)
+	err := s.q.QueryRow(`SELECT value FROM meta WHERE key='project_id'`).Scan(&id)
 	if err != nil {
 		return "", fmt.Errorf("%w: %s: cannot read project id: %v", ErrUnusable, s.Path, err)
 	}
@@ -152,7 +227,7 @@ func (s *Store) ProjectID() (string, error) {
 // Check runs SQLite's integrity check.
 func (s *Store) Check() error {
 	var r string
-	if err := s.db.QueryRow(`PRAGMA quick_check`).Scan(&r); err != nil {
+	if err := s.q.QueryRow(`PRAGMA quick_check`).Scan(&r); err != nil {
 		return err
 	}
 	if r != "ok" {
@@ -161,7 +236,11 @@ func (s *Store) Check() error {
 	return nil
 }
 
-func (s *Store) now() string { return s.Now().UTC().Format("2006-01-02T15:04:05.000Z") }
+// TimeFormat is how every stored time is written: UTC, fixed width, so
+// that times written by one clock sort as text.
+const TimeFormat = "2006-01-02T15:04:05.000Z"
+
+func (s *Store) now() string { return s.Now().UTC().Format(TimeFormat) }
 
 func (s *Store) tx(fn func(*sql.Tx) error) error {
 	tx, err := s.db.Begin()
