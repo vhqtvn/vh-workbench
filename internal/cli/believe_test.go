@@ -443,3 +443,31 @@ func TestAnAssignmentSaysCorrectionsChangedSince(t *testing.T) {
 	web.New(home.Home{Root: e.home}, nil).Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/p/"+pid+"/i/A3", nil))
 	mustContain(t, html.UnescapeString(rec.Body.String()), "correction N2 withdrawn by N4")
 }
+
+// A package prepared after the owner decided a proposal listed it under
+// "Hypotheses and proposals (open)", and the decision did not say what it
+// answered. An independent package still names neither.
+func TestAPackageDoesNotListADecidedProposalAsOpen(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	e.ok(dir, "handoff", "--to", "agent:a") // A2
+	t.Setenv("VHWB_ACTOR", "agent:a")
+	e.ok(dir, "add", "proposal", "--for", "A2", "split the parser out") // N3
+	e.ok(dir, "add", "hypothesis", "--for", "A2", "the cache is stale") // N4
+	t.Setenv("VHWB_ACTOR", "")
+	e.ok(dir, "add", "decision", "--re", "N3", "no: one package") // N5
+	e.ok(dir, "handoff", "--to", "agent:b")                       // A6
+	pkg := e.ok(dir, "show", "A6", "--raw")
+	open := pkg[strings.Index(pkg, "## Hypotheses and proposals (open)"):]
+	open = open[:strings.Index(open[3:], "## ")+3]
+	if strings.Contains(open, "N3") || !strings.Contains(open, "N4") {
+		t.Fatalf("open section:\n%s", open)
+	}
+	mustContain(t, pkg, "## Proposals the owner has decided", "split the parser out — decided in N5", "N5 (owner, under r1, on N3): no: one package")
+	e.ok(dir, "handoff", "--to", "agent:r", "--purpose", "review") // A7
+	rev := e.ok(dir, "show", "A7", "--raw")
+	if strings.Contains(rev, "N3") || strings.Contains(rev, "split the parser") {
+		t.Fatalf("an independent package names the decided proposal:\n%s", rev)
+	}
+	mustContain(t, rev, "N5 (owner, under r1): no: one package")
+}

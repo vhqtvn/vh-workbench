@@ -185,12 +185,33 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 	execs := executions(o, a.Purpose == "debug", ind, opt)
 	observed := entries(o.Observed, 300)
 	results := results(o)
-	open := append(entries(o.Hypotheses, 300), entries(o.Proposals, 300)...)
+	// A proposal the owner has decided is not open; it is listed with its
+	// decision (never in an independent package, which withholds proposals).
+	var undecided, decided []store.Entry
+	for _, e := range o.Proposals {
+		if o.DecisionOn(e.ID) != "" {
+			decided = append(decided, e)
+		} else {
+			undecided = append(undecided, e)
+		}
+	}
+	open := append(entries(o.Hypotheses, 300), entries(undecided, 300)...)
+	var decidedItems []item
+	for _, it := range entries(decided, 300) {
+		it.text = strings.TrimSuffix(it.text, "\n") + " — decided in " + o.DecisionOn(it.id) + "\n"
+		decidedItems = append(decidedItems, it)
+	}
 	others := otherAssignments(o, a.ID)
 
 	switch {
 	case ind:
-		add("Decisions already made by the owner (constraints)", decisions, show)
+		// Without what a decision answers: that is a proposal withheld here.
+		var plain []store.Entry
+		for _, d := range o.Decisions {
+			d.ReID = ""
+			plain = append(plain, d)
+		}
+		add("Decisions already made by the owner (constraints)", entries(plain, 400), show)
 		add("What to look at", candidates, show)
 		add("Material (inspect it yourself: `vhwb show <id>`)", material, show)
 		add("Executions recorded by the workbench (raw; draw your own conclusions)", execs, show)
@@ -206,6 +227,7 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 		add("Observations (attributed claims)", observed, show)
 		add("Earlier reports (attributed claims, not verified facts)", results, show)
 		add("Hypotheses and proposals (open)", open, show)
+		add("Proposals the owner has decided", decidedItems, show)
 		add("Decisions", decisions, show)
 		add("Candidates", candidates, show)
 	default: // implement, continue
@@ -214,6 +236,7 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 		add("Earlier reports (attributed claims, not verified facts)", results, show)
 		add("Executions recorded by the workbench", execs, show)
 		add("Hypotheses and proposals (open)", open, show)
+		add("Proposals the owner has decided", decidedItems, show)
 		add("Observations (attributed claims)", observed, show)
 		add("Material", material, show)
 		add("Other assignments on this work", others, show)
@@ -372,7 +395,11 @@ func shellQuote(s string) string {
 func entries(o *view.Overview, es []store.Entry, max int) []item {
 	var out []item
 	for _, e := range es {
-		out = append(out, item{e.ID, fmt.Sprintf("- %s (%s, %s): %s\n", e.ID, e.Author, o.Attribution(e.IntentRev, e.AssignmentID), view.Clip(e.Body, max))})
+		on := ""
+		if e.Kind == "decision" && e.ReID != "" {
+			on = ", on " + e.ReID
+		}
+		out = append(out, item{e.ID, fmt.Sprintf("- %s (%s, %s%s): %s\n", e.ID, e.Author, o.Attribution(e.IntentRev, e.AssignmentID), on, view.Clip(e.Body, max))})
 	}
 	return out
 }
