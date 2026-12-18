@@ -76,3 +76,20 @@ func TestAPrivateTryStaysOutOfDelegationUntilShared(t *testing.T) {
 	mustContain(t, pkg, "X3: `echo owner-try-91`", "shared by the owner (N", "under r1",
 		"observation by owner on X2: only covers #90")
 }
+
+// A participant asked about the "missing" run X5 in an evaluation: the
+// number went to report R5. The not-found answer says so, but never points
+// at a private note or try the caller may not see.
+func TestMissingIDNamesTheKindThatHasItsNumber(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "objective")
+	e.ok(dir, "handoff", "--to", "agent:a")                                     // A2
+	e.ok(dir, "report", "A2", "--as", "agent:a", "--status", "done", "-m", "x") // R3
+	e.ok(dir, "note", "private thought")                                        // N4
+	mustContain(t, e.fails(1, dir, "show", "X3"), "not found", "belongs to R3", "ids share one sequence")
+	mustContain(t, e.fails(1, dir, "show", "X4"), "belongs to N4") // the owner may see N4
+	t.Setenv("VHWB_ACTOR", "agent:a")
+	if errb := e.fails(1, dir, "show", "X4"); strings.Contains(errb, "N4") {
+		t.Fatalf("not-found reveals a private note: %s", errb)
+	}
+}

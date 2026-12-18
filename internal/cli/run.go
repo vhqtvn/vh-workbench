@@ -442,6 +442,56 @@ func withheldErr(id string, a store.Assignment) error {
 }
 
 func cmdShow(c *ctx, args []string) error {
+	err := showItem(c, args)
+	if !errors.Is(err, store.ErrNotFound) {
+		return err
+	}
+	// Ids share one sequence across kinds, so X5 may not exist because the
+	// number went to R5. Say so — for records this caller may see.
+	pos, _, perr := c.parse(append([]string{}, args...))
+	if perr != nil || len(pos) != 1 || !isID(pos[0], "WARXFN") {
+		return err
+	}
+	id := store.NormID(pos[0])
+	s, serr := c.session()
+	if serr != nil {
+		return err
+	}
+	owner := c.actor(s, "") == s.Config.Owner
+	for _, k := range "WARXFN" {
+		if byte(k) == id[0] {
+			continue
+		}
+		other := string(k) + id[1:]
+		var found bool
+		switch k {
+		case 'W':
+			_, e := s.Store.Work(other)
+			found = e == nil
+		case 'A':
+			_, e := s.Store.Assignment(other)
+			found = e == nil
+		case 'R':
+			_, e := s.Store.Result(other)
+			found = e == nil
+		case 'X':
+			x, e := s.Store.Execution(other)
+			found = e == nil && c.mayRead(s, x) == nil
+		case 'F':
+			_, e := s.Store.Resource(other)
+			found = e == nil
+		case 'N':
+			x, e := s.Store.Entry(other)
+			found = e == nil && (!x.Private || owner)
+		}
+		if found {
+			return fmt.Errorf("%w — the number %s belongs to %s: ids share one sequence across kinds, so gaps in one kind are normal (vhwb show %s)", err, id[1:], other, other)
+		}
+	}
+	return err
+}
+
+func showItem(c *ctx, args []string) error {
 	fs := c.flags("show")
 	raw := fs.Bool("raw", false, "print only the content (package text, captured output, file bytes)")
 	rng := fs.String("range", "", "for a run: print only bytes FROM:TO of its kept output (either may be empty; negative counts from the end)")
