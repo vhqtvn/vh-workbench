@@ -50,14 +50,22 @@ type EntryLater struct {
 	EndedHow  string        `json:"ended_how,omitempty"` // replaced | withdrawn
 	Reason    string        `json:"ended_reason,omitempty"`
 	Decisions []store.Entry `json:"decisions,omitempty"`
+	// About: other entries recorded with --re this one (an observation
+	// answering a hypothesis, an outcome).
+	About []store.Entry `json:"recorded_about,omitempty"`
 }
 
-func LaterAbout(st *store.Store, e store.Entry, private bool) EntryLater {
+// LaterAbout: withhold leaves out interpretations an independent participant
+// is not to start from (hypotheses and proposals).
+func LaterAbout(st *store.Store, e store.Entry, private, withhold bool) EntryLater {
 	var l EntryLater
 	all, _ := st.Entries(e.WorkID)
 	for _, x := range all {
 		if x.Private && !private {
 			continue
+		}
+		if x.ReID == e.ID && x.Ends == "" && x.Kind != "decision" && x.Kind != "share" && !(withhold && (x.Kind == "hypothesis" || x.Kind == "proposal")) {
+			l.About = append(l.About, x)
 		}
 		if x.Ends == e.ID && l.EndedBy == "" {
 			l.EndedBy, l.EndedHow = x.ID, "replaced"
@@ -84,7 +92,59 @@ func (l EntryLater) Lines() []string {
 	for _, d := range l.Decisions {
 		out = append(out, fmt.Sprintf("decided in %s by %s: %s", d.ID, d.Author, Clip(d.Body, 200)))
 	}
+	for _, x := range l.About {
+		out = append(out, fmt.Sprintf("%s %s by %s: %s", x.ID, x.Kind, x.Author, Clip(x.Body, 200)))
+	}
 	return out
+}
+
+// ResultLater is what was recorded after a result besides the owner's
+// readings: entries recorded with --re it, and the other reports on the same
+// assignment (a later one may contradict it). withhold: as for LaterAbout.
+func ResultLater(st *store.Store, r store.Result, private, withhold bool) []string {
+	var out []string
+	es, _ := st.Entries(r.WorkID)
+	for _, x := range es {
+		if x.ReID != r.ID || (x.Private && !private) || x.Kind == "share" || (withhold && (x.Kind == "hypothesis" || x.Kind == "proposal")) {
+			continue
+		}
+		out = append(out, fmt.Sprintf("%s %s by %s: %s", x.ID, x.Kind, x.Author, Clip(x.Body, 200)))
+	}
+	rs, _ := st.Results(r.WorkID)
+	for _, o := range rs {
+		if o.AssignmentID == r.AssignmentID && o.ID != r.ID {
+			out = append(out, fmt.Sprintf("another report on %s: %s [%s] at %s (vhwb show %s)", r.AssignmentID, o.ID, o.Status, o.CreatedAt, o.ID))
+		}
+	}
+	return out
+}
+
+// RunSince is what bears on run id now, read from o (built for the reader,
+// with the same withholding as work show): the objective moved, the paths
+// Git lists as changed since it ran, a share, what was recorded about it.
+func (o *Overview) RunSince(id string) Since {
+	v := Since{Lines: []string{}}
+	for _, x := range o.Executions {
+		if x.ID != id {
+			continue
+		}
+		if x.Earlier {
+			v.ObjectiveNow = o.Intent.Rev
+			v.Lines = append(v.Lines, fmt.Sprintf("the objective is now r%d; %s (whether this run still bears on r%d is a judgment)", o.Intent.Rev, x.Attribution, o.Intent.Rev))
+		}
+		if x.State == "finished" && x.SourceTracked && !x.SourceCurrent {
+			v.Changed = x.ChangedSince
+			v.Lines = append(v.Lines, "paths Git lists as changed since it ran: "+Paths(x.ChangedSince, x.ChangedKnown, 12))
+		}
+		if x.Private && x.SharedBy != "" {
+			v.Lines = append(v.Lines, "shared by the owner in "+x.SharedBy)
+		}
+		for _, n := range x.About {
+			v.About = append(v.About, n)
+			v.Lines = append(v.Lines, fmt.Sprintf("%s %s by %s: %s", n.ID, n.Kind, n.Author, Clip(n.Body, 160)))
+		}
+	}
+	return v
 }
 
 // DecisionOn is the first decision in this overview recorded on entry id

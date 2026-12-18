@@ -709,10 +709,13 @@ func showItem(c *ctx, args []string) error {
 		// The owner's readings of it go with it: a package points here for
 		// the full text, and the reading is part of what the result now is.
 		recs, cur := view.Readings(s.Store, r)
+		_, indep := independentOn(s, c.actor(s, ""), r.WorkID)
+		later := view.ResultLater(s.Store, r, c.actor(s, "") == s.Config.Owner, indep)
 		v := struct {
 			store.Result
 			Reconciliations []store.Reconciliation `json:"reconciliations"`
-		}{r, recs}
+			Later           []string               `json:"since,omitempty"`
+		}{r, recs, later}
 		return c.emit(v, func(w io.Writer) {
 			fmt.Fprintf(w, "%s  [%s] by %s on %s at %s\nanswers objective r%d (objective was r%d when it arrived)\nsource %s (%s relative to the assignment)\n", r.ID, r.Status, r.Author, r.AssignmentID, r.CreatedAt, r.IntentRev, r.ReceivedIntentRev, r.Source.Short(), r.SourceRelation)
 			if len(recs) == 0 {
@@ -722,6 +725,9 @@ func showItem(c *ctx, args []string) error {
 				fmt.Fprintln(w, view.ReadingLine(rc, cur))
 			}
 			if l := view.ResultNow(r, recs, cur); l != "" {
+				fmt.Fprintln(w, "since: "+l)
+			}
+			for _, l := range later {
 				fmt.Fprintln(w, "since: "+l)
 			}
 			fmt.Fprintf(w, "\n%s\n", r.Body)
@@ -888,7 +894,8 @@ func showItem(c *ctx, args []string) error {
 		}
 		// What was recorded later changes what it means: a package handed
 		// over before a withdrawal still lists the correction, and points here.
-		later := view.LaterAbout(s.Store, e, c.actor(s, "") == s.Config.Owner)
+		_, indep := independentOn(s, c.actor(s, ""), e.WorkID)
+		later := view.LaterAbout(s.Store, e, c.actor(s, "") == s.Config.Owner, indep)
 		v := struct {
 			store.Entry
 			Later view.EntryLater `json:"later"`
@@ -939,31 +946,13 @@ func entryAttribution(s *workspace.Session, e store.Entry) string {
 // runSince reads the run as work show does (the same withholding for an
 // independent participant) and keeps what bears on it now.
 func (c *ctx) runSince(s *workspace.Session, e store.Execution) view.Since {
-	v := view.Since{Lines: []string{}}
 	actor := c.actor(s, "")
 	o, err := view.Build(s, e.WorkID, actor == s.Config.Owner)
 	if err != nil {
-		return v
+		return view.Since{Lines: []string{}}
 	}
 	if a, ok := independentOn(s, actor, e.WorkID); ok {
 		o.WithholdInterpretations(a.ID)
 	}
-	for _, x := range o.Executions {
-		if x.ID != e.ID {
-			continue
-		}
-		if x.Earlier {
-			v.ObjectiveNow = o.Intent.Rev
-			v.Lines = append(v.Lines, fmt.Sprintf("the objective is now r%d; %s (whether this run still bears on r%d is a judgment)", o.Intent.Rev, x.Attribution, o.Intent.Rev))
-		}
-		if x.State == "finished" && x.SourceTracked && !x.SourceCurrent {
-			v.Changed = x.ChangedSince
-			v.Lines = append(v.Lines, "paths Git lists as changed since it ran: "+view.Paths(x.ChangedSince, x.ChangedKnown, 12))
-		}
-		for _, n := range x.About {
-			v.About = append(v.About, n)
-			v.Lines = append(v.Lines, fmt.Sprintf("%s %s by %s: %s", n.ID, n.Kind, n.Author, view.Clip(n.Body, 160)))
-		}
-	}
-	return v
+	return o.RunSince(e.ID)
 }

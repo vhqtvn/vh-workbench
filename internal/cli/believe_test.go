@@ -497,3 +497,42 @@ func TestAResultSaysWhenTheObjectiveMovedPastIt(t *testing.T) {
 		t.Fatal("read against r2 now")
 	}
 }
+
+// An observation answering a hypothesis, an outcome recorded on a result, a
+// second report on the same assignment, and (on the web) what bears on a run
+// now: each was recorded and not shown where its item is read. An
+// independent reviewer still does not see others' hypotheses through them.
+func TestEntriesRecordedAboutAnItemAreShownWithIt(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	e.ok(dir, "handoff", "--to", "agent:c") // A2
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	e.ok(dir, "add", "hypothesis", "--for", "A2", "the cache is stale") // N3
+	e.ok(dir, "report", "A2", "--status", "done", "-m", "done it")      // R4
+	t.Setenv("VHWB_ACTOR", "")
+	e.ok(dir, "add", "observation", "--re", "N3", "the cache was fresh") // N5
+	e.ok(dir, "add", "outcome", "--re", "R4", "shipped")                 // N6
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	e.ok(dir, "report", "A2", "--status", "failed", "-m", "it broke") // R7
+	t.Setenv("VHWB_ACTOR", "")
+	mustContain(t, e.ok(dir, "show", "N3"), "N5 observation by owner: the cache was fresh")
+	mustContain(t, e.ok(dir, "show", "R4"), "since: N6 outcome by owner: shipped", "since: another report on A2: R7 [failed]")
+	e.ok(dir, "run", "--", "echo", "a")                          // X8
+	e.ok(dir, "add", "observation", "--re", "X8", "zz-about-x8") // N9
+	pid := regexp.MustCompile(`\bp-[0-9a-f]{10}\b`).FindString(e.ok(dir, "projects", "--json"))
+	rec := httptest.NewRecorder()
+	web.New(home.Home{Root: e.home}, nil).Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/p/"+pid+"/i/X8", nil))
+	mustContain(t, html.UnescapeString(rec.Body.String()), "N9 observation by owner: zz-about-x8")
+	// An independent reviewer reading an observation does not see another
+	// agent's hypothesis recorded about it.
+	e.ok(dir, "add", "observation", "zz-owner-observation") // N10
+	t.Setenv("VHWB_ACTOR", "agent:x")
+	e.ok(dir, "add", "hypothesis", "--re", "N10", "zz-withheld-hypothesis")
+	t.Setenv("VHWB_ACTOR", "")
+	mustContain(t, e.ok(dir, "show", "N10"), "zz-withheld-hypothesis")
+	e.ok(dir, "handoff", "--to", "agent:r", "--purpose", "review")
+	t.Setenv("VHWB_ACTOR", "agent:r")
+	if out := e.ok(dir, "show", "N10"); strings.Contains(out, "zz-withheld") || !strings.Contains(out, "zz-owner-observation") {
+		t.Fatalf("reviewer's show N10:\n%s", out)
+	}
+}

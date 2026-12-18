@@ -486,6 +486,9 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		if l := view.ResultNow(res, recs, cur); l != "" {
 			add("since then", l)
 		}
+		for _, l := range view.ResultLater(sess.Store, res, true, false) {
+			add("since then", l)
+		}
 		d.HasText, d.TextTitle, d.Text = true, "Report", res.Body
 	case 'X':
 		e, err := sess.Store.Execution(id)
@@ -499,6 +502,11 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		add("checks", e.Criterion)
 		for _, in := range e.Inputs {
 			add("input", view.InputLabel(in))
+		}
+		if o, err := view.Build(sess, e.WorkID, true); err == nil {
+			for _, l := range o.RunSince(e.ID).Lines {
+				add("since then", l)
+			}
 		}
 		readers, _ := sess.Store.ExecutionsReading(e)
 		for _, x := range readers {
@@ -553,7 +561,7 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		add("by", e.Author)
 		add("when", e.CreatedAt+", "+attribution(sess, e.IntentRev, e.AssignmentID))
 		add("re", e.ReID)
-		for _, l := range view.LaterAbout(sess.Store, e, true).Lines() {
+		for _, l := range view.LaterAbout(sess.Store, e, true, false).Lines() {
 			add("since then", l)
 		}
 		d.HasText, d.TextTitle, d.Text = true, e.Kind, e.Body
