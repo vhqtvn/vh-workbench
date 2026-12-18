@@ -30,17 +30,11 @@ func cmdServe(c *ctx, args []string) error {
 		if !filepath.IsAbs(p) {
 			p = filepath.Join(c.cwd(), p)
 		}
-		if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		var release func()
+		if ln, release, err = listenUnix(p); err != nil {
 			return err
 		}
-		if st, err := os.Lstat(p); err == nil && st.Mode()&os.ModeSocket != 0 {
-			os.Remove(p) // a stale socket from an earlier run
-		}
-		if ln, err = net.Listen("unix", p); err != nil {
-			return err
-		}
-		os.Chmod(p, 0o600)
-		defer os.Remove(p)
+		defer release()
 		// Whoever can open the socket is trusted to have authenticated the request.
 		srv, where = web.New(c.home, nil), "unix:"+p
 	} else {
@@ -66,4 +60,54 @@ func cmdServe(c *ctx, args []string) error {
 		return err
 	}
 	return nil
+}
+
+// listenUnix listens on a unix socket at p, deciding deliberately what to do
+// with whatever is already there.
+//
+// Ownership of the path is an exclusive lock on p+".lock", held for the life
+// of the server; the kernel releases it however the process ends. So:
+// another live server holds the lock and this one refuses rather than
+// replacing its socket; a socket left by a killed server is stale exactly
+// when the lock can be taken, and is removed; anything at p that is not a
+// socket is never removed. The lock file itself is left in place: removing
+// it would let a third process lock a different file for the same path.
+func listenUnix(p string) (net.Listener, func(), error) {
+	// sun_path is a fixed array (104 bytes on macOS, 108 on Linux) including
+	// the terminating NUL; bind's own error for a longer path is EINVAL.
+	if max := len(syscall.RawSockaddrUnix{}.Path) - 1; len(p) > max {
+		return nil, nil, fmt.Errorf("socket path is %d bytes; this system allows at most %d: %s\nchoose a shorter path, for example under /tmp", len(p), max, p)
+	}
+	if err := os.MkdirAll(filepath.Dir(p), 0o700); err != nil {
+		return nil, nil, err
+	}
+	lock, err := os.OpenFile(p+".lock", os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lock.Close()
+		if err == syscall.EWOULDBLOCK {
+			return nil, nil, fmt.Errorf("another vhwb serve is already serving %s; stop it first (this one will not replace its socket)", p)
+		}
+		return nil, nil, fmt.Errorf("locking %s.lock: %w", p, err)
+	}
+	if st, err := os.Lstat(p); err == nil {
+		if st.Mode()&os.ModeSocket == 0 {
+			lock.Close()
+			return nil, nil, fmt.Errorf("%s exists and is not a socket; it was left untouched — choose another path", p)
+		}
+		os.Remove(p) // we hold the lock, so no live server owns this socket
+	}
+	ln, err := net.Listen("unix", p)
+	if err != nil {
+		lock.Close()
+		return nil, nil, err
+	}
+	os.Chmod(p, 0o600)
+	release := func() {
+		ln.Close() // unlinks the socket this process created
+		lock.Close()
+	}
+	return ln, release, nil
 }

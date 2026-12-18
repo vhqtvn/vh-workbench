@@ -269,11 +269,26 @@ func TestConcurrentRevisionFromSeparateProcesses(t *testing.T) {
 	}
 }
 
-func TestServeOnUnixSocketAndStop(t *testing.T) {
-	e := newEnv(t)
-	e.ok("init", "--name", "served-project")
-	e.ok("work", "create", "something visible in the web view")
-	sock := filepath.Join(e.home, "run", "vhwb.sock")
+// sockDir is a short directory for sockets. A socket path must fit in
+// sun_path (104 bytes on macOS, 108 on Linux), which a test temp dir under
+// macOS's $TMPDIR does not; real socket coverage stays on every platform.
+func sockDir(t *testing.T) string {
+	t.Helper()
+	d, err := os.MkdirTemp("/tmp", "vhwb-sock")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(d) })
+	return d
+}
+
+type server struct {
+	cmd  *exec.Cmd
+	errb *bytes.Buffer
+}
+
+func (e *env) serve(t *testing.T, sock string) *server {
+	t.Helper()
 	cmd := exec.Command(bin, "serve", "--socket", sock)
 	cmd.Dir, cmd.Env = e.repo, e.vars
 	var errb bytes.Buffer
@@ -281,36 +296,93 @@ func TestServeOnUnixSocketAndStop(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	defer cmd.Process.Kill()
+	t.Cleanup(func() { cmd.Process.Kill(); cmd.Wait() })
+	return &server{cmd, &errb}
+}
+
+// get waits for the socket to answer and returns the body of /.
+func get(t *testing.T, sock string, srv *server) string {
+	t.Helper()
 	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", sock)
 	}}}
-	var body string
 	for i := 0; ; i++ {
 		// Any Host is accepted on the socket: the proxy in front is the authenticator.
 		resp, err := client.Get("http://some-proxy-host/")
 		if err == nil {
 			b, _ := io.ReadAll(resp.Body)
 			resp.Body.Close()
-			body = string(b)
-			break
+			return string(b)
 		}
 		if i > 100 {
-			t.Fatalf("server never came up: %v\n%s", err, errb.String())
+			t.Fatalf("server never came up: %v\n%s", err, srv.errb.String())
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	has(t, body, "served-project", "something visible in the web view")
+}
+
+func TestServeOnUnixSocketAndStop(t *testing.T) {
+	e := newEnv(t)
+	e.ok("init", "--name", "served-project")
+	e.ok("work", "create", "something visible in the web view")
+	sock := filepath.Join(sockDir(t), "run", "vhwb.sock")
+	srv := e.serve(t, sock)
+	has(t, get(t, sock, srv), "served-project", "something visible in the web view")
 	// The server is disposable: CLI use continues while it runs and after it stops.
 	e.ok("note", "written while the server was running")
-	cmd.Process.Signal(syscall.SIGTERM)
-	if err := cmd.Wait(); err != nil {
-		t.Fatalf("serve did not stop cleanly: %v", err)
+	srv.cmd.Process.Signal(syscall.SIGTERM)
+	if err := srv.cmd.Wait(); err != nil {
+		t.Fatalf("serve did not stop cleanly: %v\n%s", err, srv.errb.String())
 	}
 	if _, err := os.Stat(sock); err == nil {
 		t.Fatal("socket left behind")
 	}
 	has(t, e.ok("work", "show"), "written while the server was running")
+}
+
+func TestServeSocketOwnership(t *testing.T) {
+	e := newEnv(t)
+	e.ok("init", "--name", "served-project")
+	dir := sockDir(t)
+	sock := filepath.Join(dir, "vhwb.sock")
+
+	// Too long for sun_path: refused with the size and the limit, nothing created.
+	long := filepath.Join(dir, strings.Repeat("d", 120), "vhwb.sock")
+	_, stderr, code := e.vhwb(nil, "serve", "--socket", long)
+	if code == 0 || !strings.Contains(stderr, fmt.Sprintf("socket path is %d bytes", len(long))) || !strings.Contains(stderr, "at most") {
+		t.Fatalf("overlong path: exit %d, %s", code, stderr)
+	}
+	if _, err := os.Stat(filepath.Dir(long)); err == nil {
+		t.Fatal("an overlong socket path created a directory")
+	}
+
+	// A second server does not replace a live one's socket.
+	first := e.serve(t, sock)
+	get(t, sock, first)
+	_, stderr, code = e.vhwb(nil, "serve", "--socket", sock)
+	if code == 0 || !strings.Contains(stderr, "already serving") {
+		t.Fatalf("second server: exit %d, %s", code, stderr)
+	}
+	has(t, get(t, sock, first), "served-project") // the first still answers on its socket
+
+	// A server killed outright leaves its socket; the next one takes over.
+	first.cmd.Process.Kill()
+	first.cmd.Wait()
+	if st, err := os.Lstat(sock); err != nil || st.Mode()&os.ModeSocket == 0 {
+		t.Fatalf("expected a stale socket after SIGKILL: %v", err)
+	}
+	second := e.serve(t, sock)
+	has(t, get(t, sock, second), "served-project")
+	second.cmd.Process.Signal(syscall.SIGTERM)
+	second.cmd.Wait()
+
+	// Something that is not a socket is never removed.
+	plain := filepath.Join(dir, "notes.txt")
+	os.WriteFile(plain, []byte("keep me"), 0o600)
+	_, stderr, code = e.vhwb(nil, "serve", "--socket", plain)
+	if b, _ := os.ReadFile(plain); code == 0 || string(b) != "keep me" || !strings.Contains(stderr, "is not a socket") {
+		t.Fatalf("regular file: exit %d, content %q, %s", code, b, stderr)
+	}
 }
 
 // TestScriptedAgentFollowsTheSkill plays a participant that knows only the
