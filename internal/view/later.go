@@ -158,3 +158,18 @@ func AssignmentSince(st *store.Store, a store.Assignment) Since {
 	}
 	return v
 }
+
+// ResultNow is one line when the objective has moved past the revision a
+// result answers and the owner has not read it against the current one; ""
+// otherwise.
+func ResultNow(r store.Result, recs []store.Reconciliation, cur int) string {
+	if cur == 0 || r.IntentRev == cur {
+		return ""
+	}
+	for _, rc := range recs {
+		if rc.IntentRev == cur {
+			return ""
+		}
+	}
+	return fmt.Sprintf("the objective is now r%d; this answers r%d, and the owner has not read it against r%d (vhwb reconcile %s ...)", cur, r.IntentRev, cur, r.ID)
+}

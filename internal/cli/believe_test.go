@@ -471,3 +471,26 @@ func TestAPackageDoesNotListADecidedProposalAsOpen(t *testing.T) {
 	}
 	mustContain(t, rev, "N5 (owner, under r1): no: one package")
 }
+
+// After a revision, show R said "answers objective r1" and nothing about r2
+// being current; it now says the owner has not read it against r2, until
+// they do.
+func TestAResultSaysWhenTheObjectiveMovedPastIt(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	e.ok(dir, "handoff", "--to", "agent:c") // A2
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	e.ok(dir, "report", "A2", "--status", "done", "-m", "done it") // R3
+	t.Setenv("VHWB_ACTOR", "")
+	if strings.Contains(e.ok(dir, "show", "R3"), "since:") {
+		t.Fatal("nothing moved yet")
+	}
+	e.ok(dir, "revise", "--base", "1", "--reason", "wider", "o2")
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	mustContain(t, e.ok(dir, "show", "R3"), "since: the objective is now r2; this answers r1, and the owner has not read it against r2")
+	t.Setenv("VHWB_ACTOR", "")
+	e.ok(dir, "reconcile", "R3", "partial", "-m", "half of r2")
+	if strings.Contains(e.ok(dir, "show", "R3"), "since:") {
+		t.Fatal("read against r2 now")
+	}
+}

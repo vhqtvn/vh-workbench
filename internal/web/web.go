@@ -483,6 +483,9 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		for _, rc := range recs {
 			add("owner's reading", view.ReadingLine(rc, cur))
 		}
+		if l := view.ResultNow(res, recs, cur); l != "" {
+			add("since then", l)
+		}
 		d.HasText, d.TextTitle, d.Text = true, "Report", res.Body
 	case 'X':
 		e, err := sess.Store.Execution(id)

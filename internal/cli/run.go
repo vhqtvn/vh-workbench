@@ -721,6 +721,9 @@ func showItem(c *ctx, args []string) error {
 			for _, rc := range recs {
 				fmt.Fprintln(w, view.ReadingLine(rc, cur))
 			}
+			if l := view.ResultNow(r, recs, cur); l != "" {
+				fmt.Fprintln(w, "since: "+l)
+			}
 			fmt.Fprintf(w, "\n%s\n", r.Body)
 		})
 	case 'X':
