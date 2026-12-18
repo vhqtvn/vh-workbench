@@ -3,9 +3,15 @@ package cli
 import (
 	"database/sql"
 	"encoding/json"
+	"html"
+	"net/http/httptest"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/vhqtvn/vh-workbench/internal/home"
+	"github.com/vhqtvn/vh-workbench/internal/web"
 )
 
 // Agent a recorded r1 ("try importing CSV"), agent b prepared the package and
@@ -255,4 +261,41 @@ func TestShowAnEntrySaysWhatWasRecordedLaterAboutIt(t *testing.T) {
 	t.Setenv("VHWB_ACTOR", "")
 	e.ok(dir, "add", "decision", "--re", "N7", "no: keep it in one package") // N8
 	mustContain(t, e.ok(dir, "show", "N7"), "decided in N8 by owner: no: keep it in one package")
+}
+
+// The owner's web item pages had the same blind spots as the commands: a
+// result page without the owner's reading, a run page without the runs given
+// its output, a correction page without its withdrawal, and no page for a
+// reading's own id.
+func TestWebItemPagesSayWhatWasRecordedLater(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	pid := regexp.MustCompile(`\bp-[0-9a-f]{10}\b`).FindString(e.ok(dir, "projects", "--json"))
+	h := web.New(home.Home{Root: e.home}, nil).Handler()
+	page := func(id string) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest("GET", "/p/"+pid+"/i/"+id, nil))
+		if rec.Code != 200 {
+			t.Fatalf("%s: %d %s", id, rec.Code, rec.Body)
+		}
+		return html.UnescapeString(rec.Body.String())
+	}
+	e.ok(dir, "correct", "never change the wire format")              // N2
+	e.ok(dir, "handoff", "--to", "agent:c", "--purpose", "implement") // A3
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	e.ok(dir, "report", "A3", "--status", "done", "-m", "done it") // R4
+	t.Setenv("VHWB_ACTOR", "")
+	mustContain(t, page("R4"), "none recorded")
+	e.ok(dir, "reconcile", "R4", "obsolete", "-m", "answers r1 only") // C5
+	mustContain(t, page("R4"), "owner's reading C5 against r1 (the current objective): obsolete — answers r1 only")
+	mustContain(t, page("C5"), "R4", "owner's reading C5")
+	e.ok(dir, "correct", "--withdraw", "N2", "the format is ours now") // N6
+	mustContain(t, page("N2"), "NO LONGER IN FORCE: withdrawn by N6 — the format is ours now")
+	pkg := page("A3")
+	if strings.Contains(pkg, "NO LONGER") {
+		t.Fatal("the package page rewrote what was handed over")
+	}
+	e.ok(dir, "run", "--", "echo", "a")                 // X7
+	e.ok(dir, "run", "--stdin-from", "X7", "--", "cat") // X8
+	mustContain(t, page("X7"), "given to", "X8 on W1 as stdin")
 }

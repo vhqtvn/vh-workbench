@@ -412,6 +412,15 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if id[0] == 'C' {
+		// A reading is shown with the result it judges, which lists it.
+		rc, err := sess.Store.Reconciliation(id)
+		if err != nil {
+			s.fail(w, err)
+			return
+		}
+		id = rc.ResultID
+	}
 	p := "p/" + sess.Project.ID
 	d := itemPage{ID: id}
 	workID := ""
@@ -464,6 +473,13 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		add("answers objective", fmt.Sprintf("r%d (objective was r%d when it arrived)", res.IntentRev, res.ReceivedIntentRev))
 		add("source", res.Source.Short()+" ("+res.SourceRelation+" relative to the assignment)")
 		add("received", res.CreatedAt)
+		recs, cur := view.Readings(sess.Store, res)
+		if len(recs) == 0 {
+			add("owner's reading", "none recorded")
+		}
+		for _, rc := range recs {
+			add("owner's reading", view.ReadingLine(rc, cur))
+		}
 		d.HasText, d.TextTitle, d.Text = true, "Report", res.Body
 	case 'X':
 		e, err := sess.Store.Execution(id)
@@ -477,6 +493,14 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		add("checks", e.Criterion)
 		for _, in := range e.Inputs {
 			add("input", view.InputLabel(in))
+		}
+		readers, _ := sess.Store.ExecutionsReading(e)
+		for _, x := range readers {
+			if x.Candidate {
+				add("maybe given to", x.ID+" on "+x.WorkID+": "+x.Outcome()+" (an older record: its input bears this run's label and output digest, so it may also be a file of that name)")
+			} else {
+				add("given to", x.ID+" on "+x.WorkID+" as stdin: "+x.Outcome())
+			}
 		}
 		add("by", e.Actor+", "+attribution(sess, e.IntentRev, e.AssignmentID))
 		add("source", e.Source.Short())
@@ -523,6 +547,9 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		add("by", e.Author)
 		add("when", e.CreatedAt+", "+attribution(sess, e.IntentRev, e.AssignmentID))
 		add("re", e.ReID)
+		for _, l := range view.LaterAbout(sess.Store, e, true).Lines() {
+			add("since then", l)
+		}
 		d.HasText, d.TextTitle, d.Text = true, e.Kind, e.Body
 	default:
 		http.NotFound(w, r)
