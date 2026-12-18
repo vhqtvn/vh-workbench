@@ -30,6 +30,8 @@ Go is at `/usr/local/go/bin` on the owner's machines if it is not on PATH.
     internal/agentkit   the skill text agents use, and its installation
     tests/e2e           drives a freshly built binary as separate processes
     examples/reader     a small problem the workbench is demonstrated on
+    tools/interleave    replays `vhwb handoff` with an owner action placed inside it,
+                        old binary vs new; `-html` writes an inspector page
 
 `store` records facts; `view` interprets them. Anything that can become
 untrue later (stale, late, superseded, "needs attention") is computed in
