@@ -241,6 +241,9 @@ func TestShowAnEntrySaysWhatWasRecordedLaterAboutIt(t *testing.T) {
 	for _, actor := range []string{"", "agent:c"} {
 		t.Setenv("VHWB_ACTOR", actor)
 		mustContain(t, e.ok(dir, "show", "N2"), "NO LONGER IN FORCE: withdrawn by N4 — the format is ours now", "never change the wire format")
+		if raw := e.ok(dir, "show", "N2", "--raw"); raw != "never change the wire format\n" {
+			t.Fatalf("--raw is the entry alone: %q", raw)
+		}
 		if l := e.js(dir, "show", "N2"); str(l, "later", "ended_by") != "N4" || str(l, "body") != "never change the wire format" {
 			t.Fatalf("%q json: %v", actor, l)
 		}

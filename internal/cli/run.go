@@ -882,6 +882,10 @@ func showItem(c *ctx, args []string) error {
 			// would tell a participant that a private note is there.
 			return fmt.Errorf("entry %s: %w", id, store.ErrNotFound)
 		}
+		if *raw {
+			fmt.Fprintln(c.out, e.Body)
+			return nil
+		}
 		// What was recorded later changes what it means: a package handed
 		// over before a withdrawal still lists the correction, and points here.
 		later := view.LaterAbout(s.Store, e, c.actor(s, "") == s.Config.Owner)
