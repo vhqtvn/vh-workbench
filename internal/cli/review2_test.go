@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,5 +91,36 @@ func TestACriterionIsKeptAsWritten(t *testing.T) {
 				t.Fatalf("%s breaks the criterion over lines:\n%s", where, out)
 			}
 		}
+	}
+}
+
+// In an evaluation a run had read canary.log (digest recorded); the file was
+// later removed from the tree. Work show said only "changed since:
+// canary.log", and a participant concluded the run had read other bytes than
+// the attached copy, a claim the next participant repeated. The run's own
+// record says what it read; the view now says so next to the changed file.
+func TestAChangedInputSaysWhatTheRunRead(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "objective")
+	write(t, filepath.Join(dir, "log.txt"), "a\nb\n")
+	e.ok(dir, "run", "--input", "log.txt", "--", "wc", "-l", "log.txt") // X2
+	sum := sha256.Sum256([]byte("a\nb\n"))
+	want := "log.txt: the run read sha256:" + hex.EncodeToString(sum[:])[:10]
+
+	if err := os.Remove(filepath.Join(dir, "log.txt")); err != nil {
+		t.Fatal(err)
+	}
+	mustContain(t, e.ok(dir, "work", "show"), "changed since: log.txt", want, "(recorded); deleted now")
+	if at(e.js(dir, "work", "show"), "executions", 0, "changed_inputs", 0, "gone") != true {
+		t.Fatal("json does not say the input is gone")
+	}
+
+	write(t, filepath.Join(dir, "log.txt"), "c\n")
+	mustContain(t, e.ok(dir, "work", "show"), want, "(recorded); different now")
+
+	// A changed file the run did not record reading gets no such line.
+	write(t, filepath.Join(dir, "other.txt"), "x\n")
+	if out := e.ok(dir, "work", "show"); strings.Contains(out, "other.txt: the run read") {
+		t.Fatalf("a file the run did not read is described as read:\n%s", out)
 	}
 }

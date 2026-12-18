@@ -53,9 +53,13 @@ type ExecView struct {
 	// ChangedSince names the files that differ between the source the
 	// command ran on and the source now; nil with ChangedKnown=false when
 	// that could not be determined.
-	ChangedSince  []string `json:"changed_since,omitempty"`
-	ChangedKnown  bool     `json:"changed_since_known,omitempty"`
-	OutputMissing bool     `json:"output_missing,omitempty"`
+	ChangedSince []string `json:"changed_since,omitempty"`
+	ChangedKnown bool     `json:"changed_since_known,omitempty"`
+	// ChangedInputs: the changed files this run recorded reading, with the
+	// digest it read and whether the file is gone now. "Changed since" says
+	// the file is not what it was; these say what it was.
+	ChangedInputs []ChangedInput `json:"changed_inputs,omitempty"`
+	OutputMissing bool           `json:"output_missing,omitempty"`
 	// AssignmentRev: the objective revision the assignment this run was
 	// made for was issued under (0 when it was made for none).
 	AssignmentRev int `json:"assignment_objective_rev,omitempty"`
@@ -493,6 +497,7 @@ func Derive(s *workspace.Session, f *Facts, src gitx.Snapshot, private bool) *Ov
 		ev.SourceTracked = e.Source.Git && o.Source.Git
 		if !ev.SourceCurrent && ev.SourceTracked {
 			ev.ChangedSince, ev.ChangedKnown = gitx.Changed(s.Workspace.Path, e.Source, o.Source)
+			ev.ChangedInputs = changedInputs(e, s.Workspace.Path, ev.ChangedSince)
 		}
 		if e.OutputSHA != "" {
 			if _, err := s.Artifacts.Path(e.OutputSHA); err != nil {
@@ -535,6 +540,45 @@ func clip(s string, n int) string {
 func Clip(s string, n int) string { return clip(s, n) }
 
 // Paths renders a list of changed files for one line: the first few, then a count.
+// ChangedInput is a file that changed since a run and that the run
+// recorded reading.
+type ChangedInput struct {
+	Path   string `json:"path"`
+	SHA256 string `json:"sha256"` // what the run read
+	Gone   bool   `json:"gone"`   // no file at that path now
+}
+
+// changedInputs matches the changed paths (relative to the run's git root)
+// with the files the run recorded reading (relative to the workspace).
+func changedInputs(e store.Execution, ws string, changed []string) []ChangedInput {
+	var out []ChangedInput
+	for _, p := range changed {
+		abs := filepath.Join(e.Source.Root, p)
+		for _, in := range e.Inputs {
+			if in.FromRun != "" || in.SHA256 == "" || filepath.Join(ws, in.Path) != abs {
+				continue
+			}
+			_, err := os.Lstat(abs)
+			out = append(out, ChangedInput{Path: p, SHA256: in.SHA256, Gone: errors.Is(err, os.ErrNotExist)})
+		}
+	}
+	return out
+}
+
+// ChangedInputsLine says, for the changed files a run read, which bytes it
+// read; "" when there are none.
+func ChangedInputsLine(cs []ChangedInput) string {
+	var parts []string
+	for _, c := range cs {
+		now := "different now"
+		if c.Gone {
+			now = "deleted now"
+		}
+		parts = append(parts, fmt.Sprintf("%s: the run read sha256:%s (recorded); %s", LineSafe(c.Path), short(c.SHA256), now))
+	}
+	return strings.Join(parts, "; ")
+}
+
 func Paths(paths []string, known bool, max int) string {
 	if !known {
 		return "which files changed is not known"

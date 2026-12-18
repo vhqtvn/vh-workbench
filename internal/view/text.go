@@ -92,6 +92,9 @@ func Text(o *Overview) string {
 				line += "  meant to check: " + ClipLine(e.Criterion, 60)
 			}
 			line += fmt.Sprintf("  (%s, was %s)\n        changed since: %s", e.Attribution, e.Source.Short(), Paths(e.ChangedSince, e.ChangedKnown, 4))
+			if l := ChangedInputsLine(e.ChangedInputs); l != "" {
+				line += "\n        " + l
+			}
 			if e.Earlier {
 				line += fmt.Sprintf("\n        made under an EARLIER objective (now r%d)", cur)
 			}
