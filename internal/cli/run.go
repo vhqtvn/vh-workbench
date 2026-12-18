@@ -9,10 +9,12 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"time"
+	"unicode/utf8"
 
 	"github.com/vhqtvn/vh-workbench/internal/artifact"
 	"github.com/vhqtvn/vh-workbench/internal/gitx"
@@ -68,28 +70,76 @@ func (c *ctx) abs(p string) string {
 
 const maxCapture = 32 << 20
 
-// capWriter keeps at most max bytes and remembers that it dropped the rest.
+// capWriter keeps the first and the last max/2 bytes of a stream and counts
+// what it dropped in between: a failure is usually reported at the end, so
+// the end is kept too.
 type capWriter struct {
-	mu        sync.Mutex
-	w         io.Writer
-	n, max    int64
-	truncated bool
+	mu      sync.Mutex
+	w       io.Writer // receives the head as it comes
+	n, max  int64     // head bytes written; total bound
+	tail    []byte    // ring buffer for the last max/2 bytes
+	pos     int       // next write position in tail
+	full    bool      // the ring has wrapped
+	dropped int64     // bytes neither in the head nor in the tail
 }
 
 func (c *capWriter) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if room := c.max - c.n; room > 0 {
+	total := len(p)
+	head := c.max / 2
+	if room := head - c.n; room > 0 {
 		q := p
 		if int64(len(q)) > room {
-			q, c.truncated = q[:room], true
+			q = q[:room]
 		}
 		n, _ := c.w.Write(q)
 		c.n += int64(n)
-	} else {
-		c.truncated = true
+		p = p[len(q):]
 	}
-	return len(p), nil
+	if len(p) == 0 {
+		return total, nil
+	}
+	if c.tail == nil {
+		c.tail = make([]byte, c.max-head)
+	}
+	for len(p) > 0 {
+		if c.full {
+			// Overwriting the oldest tail bytes: they are dropped.
+			k := len(c.tail) - c.pos
+			if k > len(p) {
+				k = len(p)
+			}
+			c.dropped += int64(k)
+		}
+		k := copy(c.tail[c.pos:], p)
+		p = p[k:]
+		c.pos += k
+		if c.pos == len(c.tail) {
+			c.pos, c.full = 0, true
+		}
+	}
+	return total, nil
+}
+
+// finish writes the kept tail after the head, with a marker for the gap.
+func (c *capWriter) finish() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.tail == nil {
+		return false
+	}
+	if c.dropped > 0 {
+		fmt.Fprintf(c.w, "\n[vhwb: output truncated: %d bytes omitted here; the first %d and the last %d bytes are kept]\n", c.dropped, c.n, len(c.tail))
+		c.w.Write(c.tail[c.pos:])
+		c.w.Write(c.tail[:c.pos])
+		return true
+	}
+	if c.full {
+		c.w.Write(c.tail[c.pos:])
+	}
+	c.w.Write(c.tail[:c.pos])
+	return false
 }
 
 func cmdRun(c *ctx, args []string) error {
@@ -223,9 +273,7 @@ func cmdRun(c *ctx, args []string) error {
 			}
 		}
 	}
-	if capw.truncated {
-		fmt.Fprintf(tmp, "\n[vhwb: output truncated at %d bytes]\n", maxCapture)
-	}
+	capw.finish()
 	tmp.Seek(0, io.SeekStart)
 	sha, size, err := s.Artifacts.Put(tmp)
 	tmp.Close()
@@ -318,6 +366,74 @@ func cmdAttach(c *ctx, args []string) error {
 	})
 }
 
+// displayLimit bounds what show prints of an output by default; storage
+// keeps up to maxCapture. Separate limits: reading a run must not mean
+// putting all of it in someone's context.
+const displayLimit = 64 << 10
+
+type outPreview struct {
+	text     string
+	shown    string // byte ranges shown, e.g. "0:32768, 1048576:1081344"
+	complete bool
+}
+
+// preview returns the whole output if it fits, else its first and last
+// halves of limit, cut at UTF-8 boundaries, with a line saying what is not
+// shown.
+func preview(b []byte, limit int) outPreview {
+	if len(b) <= limit {
+		return outPreview{string(b), fmt.Sprintf("0:%d", len(b)), true}
+	}
+	h := utf8Cut(b, limit/2)
+	t := len(b) - limit/2
+	for t < len(b) && !utf8.RuneStart(b[t]) {
+		t++
+	}
+	text := string(b[:h]) + fmt.Sprintf("\n[vhwb: %d bytes not shown here (bytes %d:%d)]\n", t-h, h, t) + string(b[t:])
+	return outPreview{text, fmt.Sprintf("0:%d, %d:%d", h, t, len(b)), false}
+}
+
+func utf8Cut(b []byte, n int) int {
+	for n > 0 && n < len(b) && !utf8.RuneStart(b[n]) {
+		n--
+	}
+	return n
+}
+
+// parseRange reads FROM:TO over n bytes; empty ends mean the start or end,
+// negative values count from the end.
+func parseRange(r string, n int) (int, int, error) {
+	a, b, ok := strings.Cut(r, ":")
+	if !ok {
+		return 0, 0, fmt.Errorf("--range wants FROM:TO, e.g. 0:4096 or -4096:")
+	}
+	conv := func(s string, def int) (int, error) {
+		if s == "" {
+			return def, nil
+		}
+		v, err := strconv.Atoi(s)
+		if err != nil {
+			return 0, fmt.Errorf("--range: %q is not a byte offset", s)
+		}
+		if v < 0 {
+			v += n
+		}
+		return min(max(v, 0), n), nil
+	}
+	from, err := conv(a, 0)
+	if err != nil {
+		return 0, 0, err
+	}
+	to, err := conv(b, n)
+	if err != nil {
+		return 0, 0, err
+	}
+	if from > to {
+		return 0, 0, fmt.Errorf("--range %s is empty", r)
+	}
+	return from, to, nil
+}
+
 // withheldErr: an independent participant asked for an earlier
 // interpretation. Unlike a private note its existence is no secret (the
 // package counts them), so this says why rather than "not found".
@@ -328,6 +444,7 @@ func withheldErr(id string, a store.Assignment) error {
 func cmdShow(c *ctx, args []string) error {
 	fs := c.flags("show")
 	raw := fs.Bool("raw", false, "print only the content (package text, captured output, file bytes)")
+	rng := fs.String("range", "", "for a run: print only bytes FROM:TO of its kept output (either may be empty; negative counts from the end)")
 	current := fs.Bool("current", false, "with --raw: print a changed file as it is now")
 	patch := fs.Bool("patch", false, "for an assignment: the uncommitted changes kept at handoff")
 	pos, _, err := c.parse(args)
@@ -407,6 +524,17 @@ func cmdShow(c *ctx, args []string) error {
 		if e.State == "finished" {
 			out, outErr = blob(e.OutputSHA, "captured output")
 		}
+		if *rng != "" {
+			if outErr != nil {
+				return outErr
+			}
+			from, to, err := parseRange(*rng, len(out))
+			if err != nil {
+				return usageErr("%v", err)
+			}
+			_, err = c.out.Write(out[from:to])
+			return err
+		}
 		if *raw {
 			if outErr != nil {
 				return outErr
@@ -416,22 +544,39 @@ func cmdShow(c *ctx, args []string) error {
 		}
 		arev := assignmentRev(s, e.AssignmentID)
 		attr := view.Attribution(e.IntentRev, e.AssignmentID, arev)
-		v := map[string]any{"execution": e, "outcome": e.Outcome(), "output": string(out), "assignment_objective_rev": arev, "attribution": attr}
+		pv := preview(out, displayLimit)
+		truncated := e.OutputSize > maxCapture
+		v := map[string]any{"execution": e, "outcome": e.Outcome(), "output": pv.text, "output_shown": pv.shown, "output_complete": pv.complete, "output_truncated_when_captured": truncated, "assignment_objective_rev": arev, "attribution": attr}
 		if outErr != nil {
 			v["output_error"] = outErr.Error()
 		}
+		if e.Private {
+			v["private_try"] = sharedRun(s, e) == ""
+		}
 		return c.emit(v, func(w io.Writer) {
 			fmt.Fprintf(w, "%s  %s\n  command   %s\n  cwd       %s\n  by        %s, %s\n  source    %s\n  requested %s  started %s  finished %s\n", e.ID, e.Outcome(), strings.Join(e.Argv, " "), e.Cwd, e.Actor, attr, e.Source.Short(), e.RequestedAt, orDash(e.StartedAt), orDash(e.FinishedAt))
+			if e.Private && sharedRun(s, e) == "" {
+				fmt.Fprintf(w, "  private   your try: not handed to anyone (vhwb share %s)\n", e.ID)
+			}
 			if e.Criterion != "" {
 				fmt.Fprintf(w, "  checks    %s\n", e.Criterion)
 			}
 			for _, in := range e.Inputs {
 				fmt.Fprintf(w, "  input     %s sha256:%s (%d bytes)\n", in.Path, in.SHA256, in.Size)
 			}
-			if outErr != nil {
+			switch {
+			case outErr != nil:
 				fmt.Fprintf(w, "\n%v\n", outErr)
-			} else if e.State == "finished" {
-				fmt.Fprintf(w, "\n--- output (%d bytes) ---\n%s", len(out), out)
+			case e.State == "finished":
+				kept := fmt.Sprintf("%d bytes kept, sha256 verified", len(out))
+				if truncated {
+					kept += "; TRUNCATED when captured: the middle was not kept (see the marker)"
+				}
+				fmt.Fprintf(w, "\n--- output (%s) ---\n", kept)
+				if !pv.complete {
+					fmt.Fprintf(w, "[showing bytes %s of %d; all of it: vhwb show %s --raw; a part: --range FROM:TO]\n", pv.shown, len(out), e.ID)
+				}
+				fmt.Fprint(w, pv.text)
 			}
 		})
 	case 'F':
