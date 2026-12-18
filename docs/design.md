@@ -229,6 +229,8 @@ manifests, roster/governance, the large `doctor`, self-update (see below).
 - **No self-update command.** `install.sh` re-run is the update path. Add `vhwb self-update` once a release exists to test against.
 - **No export/import or backup** of a project's state; copy `projects/<id>/` by hand for now.
 - **No live local-model run.** Continuation packages are tested structurally, and one implement handoff was run by a live frontier subagent; none on a real small model.
+- **No place for reusable methods or tools.** "Has this been measured before?" is answered only by recorded runs and attachments (`vhwb find --work`).
+- **Discovery is word matching.** Synonyms that share no prefix are not found; the remedy so far is better command descriptions.
 - **linux/arm64 and darwin binaries are cross-compiled and packaged but have not been executed** by the author; CI runs the tests on arm64 Linux and macOS once pushed.
 - **Untracked file content is not captured** in dirty handoffs.
 - **One owner identity per home**; no notion of several humans.

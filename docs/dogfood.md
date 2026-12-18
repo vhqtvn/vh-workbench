@@ -4,6 +4,66 @@ Notes from real use, most recent first. Each entry says what was done, what
 was awkward, and what changed because of it. Kept short; delete entries once
 they stop being informative.
 
+## 2026-12-18 — model correctness under interruption, and discovery
+
+Setup: a throwaway `VHWB_HOME` under the repository's ignored `tmp/`, this
+repository registered with `vhwb init` (nothing written into it), the
+binary built from the working tree.
+
+**The work.** An external review reported that a handoff could publish an
+assignment whose package stated a different objective, publish one with no
+package, and present a run for an r1 assignment as evidence about r2. W1
+tracked it. The old behaviour was reproduced with the old binary
+(`go run ./tools/interleave`: a handoff killed inside its overview leaves an
+assignment with no package, shown as awaiting a report; the mismatched
+objective needs an in-process pause, now `internal/handoff/publish_test.go`).
+The fix was recorded as runs of those tests; the replay page was attached
+with `vhwb attach --copy`.
+
+**Independent investigation (live, a fresh Claude subagent).** Given only
+the required guarantees and the source — not the author's reasoning — it
+demonstrated five more violations in the new code (an upgrade silently
+ending corrections, a patch claimed after a failed store, a foreign live
+socket replaced, a budget exceeded by the manifest, misleading text) and
+predicted an untested interleaving (two concurrent handoffs) that showed the
+documented `as_of` invariant was false. Its findings were recorded as its
+observations; the assignment made for the record was withdrawn, because it
+worked from a written brief, not a package. All five are fixed with tests.
+
+**Discovery evaluation (live, two fresh Claude subagents, one a smaller
+model; no local model was reachable).** Each had only the installed binary
+and a project with history, and eight tasks worded without command names
+(resume after context loss, is an old report still relevant, find a run's
+original output, start an independent investigation, why evidence is shown
+as stale, keep a private thought, find inspection material, find an
+existing experiment). Both completed or partly completed all eight in about
+30–37 vhwb calls, mostly through `work show`, `help` and `find`.
+
+**What was awkward:**
+
+1. `find` is word matching: "benchmark" missed a run labelled "bench".
+   Prefix matching fixed that — and exposed that `find --for A`, run by the
+   owner, searched private notes. Fixed.
+2. Refusing to show a private note revealed that it existed. Fixed.
+3. Nothing in `guide` or `status` said how to resume; both agents found
+   `handoff --purpose continue` via `find`/`help`. Fixed in `guide`.
+4. A run whose `--checks` text claimed a benchmark but whose command printed
+   constants was listed as established; one agent trusted it until reading
+   the command. The label is now "meant to check"; vhwb still cannot judge
+   whether a command measures what its criterion says.
+5. Independence and privacy are cooperative: an independent participant can
+   still `vhwb show` a withheld report, and `--as owner` shows private
+   notes. Documented, not changed.
+6. The author's own slips: `vhwb -C DIR work show` (flags go after the
+   command; now said plainly), a run started without Go on PATH (recorded
+   truthfully as exit 127), and an agent worktree under `.claude/` that made
+   every snapshot dirty.
+
+**Not found by anyone, because it does not exist:** a place for reusable
+methods, tools and experiments. Only recorded work (runs, attached
+inspectors) answers "has someone already measured this?", through
+`find --work`.
+
 ## 2026-12-18 — first run, one work item, one live participant
 
 Setup: `VHWB_HOME=/tmp/vhwb-dogfood/home`, this repository registered with
