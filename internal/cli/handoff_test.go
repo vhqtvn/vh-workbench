@@ -90,7 +90,7 @@ func TestContinuationCarriesObjectiveCorrectionsAndHistory(t *testing.T) {
 	tiny := e.js(dir, "handoff", "--to", "local:tiny", "--purpose", "continue", "--budget", "300")
 	small := str(tiny, "package")
 	mustContain(t, small, "Preserve reading position while following new messages", "CORRECTION-ONE", "REASON-TRIAL",
-		"## About this package", "Size budget: 300 bytes", "mandatory part alone is", "It was not cut",
+		"## About this package", "Size budget: 300 bytes", "mandatory part alone exceeds the budget", "It was not cut",
 		"Left out to fit", "R7", "X5", "do not assume they are empty", "vhwb report A12")
 	mustNotContain(t, small, "INTERPRETATION-R")
 	if len(small) >= len(pkg) {
@@ -98,7 +98,7 @@ func TestContinuationCarriesObjectiveCorrectionsAndHistory(t *testing.T) {
 	}
 	// The manifest is machine-readable too, and honest about sizes.
 	m := at(tiny, "manifest")
-	if num(m, "budget") != 300 || num(m, "size") != len(small) || num(m, "overrun") != num(m, "mandatory")-300 || num(m, "optional") != 0 || len(list(m, "included")) != 0 {
+	if num(m, "budget") != 300 || num(m, "size") != len(small) || num(m, "overrun") != len(small)-300 || num(m, "optional") != 0 || len(list(m, "included")) != 0 {
 		t.Fatalf("manifest does not describe the package: %v", m)
 	}
 	omitted := map[string]bool{}
@@ -113,10 +113,17 @@ func TestContinuationCarriesObjectiveCorrectionsAndHistory(t *testing.T) {
 
 	// A budget with room for some items keeps items, not whole sections:
 	// within a section the newest are kept and the rest named.
-	mid := e.js(dir, "handoff", "--to", "local:mid", "--purpose", "continue", "--budget", strconv.Itoa(num(m, "mandatory")+400))
+	mid := e.js(dir, "handoff", "--to", "local:mid", "--purpose", "continue", "--budget", strconv.Itoa(num(m, "mandatory")+1000))
 	mm := at(mid, "manifest")
 	if len(list(mm, "included")) == 0 || len(list(mm, "omitted")) == 0 || num(mm, "size") != len(str(mid, "package")) {
 		t.Fatalf("a middle budget should include some items and name the rest: %v", mm)
+	}
+	// Whenever the parts that are never cut fit, the whole package does.
+	for extra := 750; extra <= 3000; extra += 450 {
+		v := e.js(dir, "handoff", "--to", "local:fit", "--purpose", "continue", "--budget", strconv.Itoa(num(m, "mandatory")+extra))
+		if got, budget := len(str(v, "package")), num(m, "mandatory")+extra; got > budget || num(v, "manifest", "overrun") != 0 {
+			t.Fatalf("budget %d: package is %d bytes (manifest %v)", budget, got, at(v, "manifest"))
+		}
 	}
 	full := at(e.js(dir, "handoff", "--to", "local:big", "--purpose", "continue"), "manifest") // default budget: room for everything here
 	if len(list(full, "omitted")) != 0 {
@@ -268,18 +275,24 @@ func TestCorrectionsAreReplacedOrWithdrawnExplicitly(t *testing.T) {
 	}
 	mustContain(t, e.ok(dir, "work", "show"), "given under r1 and still in force under r2")
 
-	mustContain(t, e.ok(dir, "correct", "--re", "N3", "use UTC everywhere"), "replaces N3")                       // N5
+	mustContain(t, e.ok(dir, "correct", "--replaces", "N3", "use UTC everywhere"), "replaces N3")                 // N5
 	mustContain(t, e.ok(dir, "correct", "--withdraw", "N4", "covered by the logging policy now"), "N4 withdrawn") // N6
 	// An ended correction cannot be ended again, and only corrections can be withdrawn.
-	mustContain(t, e.fails(1, dir, "correct", "--re", "N3", "something else"), "N3 is no longer in force (replaced by N5)")
+	mustContain(t, e.fails(1, dir, "correct", "--replaces", "N3", "something else"), "N3 is no longer in force (replaced by N5)")
 	mustContain(t, e.fails(1, dir, "correct", "--withdraw", "N4", "again"), "withdrawn by N6")
 	e.ok(dir, "add", "observation", "--as", "agent:a", "--for", "A2", "slow") // N7
-	mustContain(t, e.fails(1, dir, "correct", "--withdraw", "N7", "x"), "only corrections are withdrawn")
+	mustContain(t, e.fails(1, dir, "correct", "--withdraw", "N7", "x"), "only corrections are replaced or withdrawn")
+	// --re keeps meaning "responds to": it never ends a correction, as
+	// earlier versions recorded it on corrections that added to another.
+	e.ok(dir, "correct", "--re", "N5", "and log times with their offset") // N8
+	if v := e.js(dir, "work", "show"); len(list(v, "corrections")) != 2 {
+		t.Fatalf("--re ended a correction: %v", list(v, "corrections"))
+	}
 	// Only the owner can end a correction.
 	e.fails(1, dir, "correct", "--as", "agent:a", "--withdraw", "N5", "I disagree")
 
 	v := e.js(dir, "work", "show")
-	if c := list(v, "corrections"); len(c) != 1 || str(c[0], "id") != "N5" {
+	if c := list(v, "corrections"); len(c) != 2 || str(c[0], "id") != "N5" || str(c[1], "id") != "N8" {
 		t.Fatalf("in force: %v", c)
 	}
 	ended := list(v, "corrections_no_longer_in_force")

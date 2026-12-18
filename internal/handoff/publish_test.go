@@ -1,14 +1,18 @@
 package handoff
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 
+	"github.com/vhqtvn/vh-workbench/internal/gitx"
 	"github.com/vhqtvn/vh-workbench/internal/home"
 	"github.com/vhqtvn/vh-workbench/internal/store"
 	"github.com/vhqtvn/vh-workbench/internal/view"
@@ -239,5 +243,45 @@ func TestPackageDoesNotClaimAPatchThatWasNotKept(t *testing.T) {
 	a.PatchSHA = "abc"
 	if pkg := Build(o, a, Options{}); !strings.Contains(pkg, "vhwb show A9 --patch") {
 		t.Fatalf("package does not point at a kept patch:\n%s", pkg)
+	}
+}
+
+// Found by an independent investigation: the artifact store returned a
+// blob id together with its error, and the handoff recorded it, so the
+// package pointed at a patch that was never stored.
+func TestPatchWhoseStoreFailedIsNotClaimed(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("permissions do not stop root")
+	}
+	s, _ := setup(t)
+	root := s.Workspace.Path
+	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.email=a@b.invalid", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "c"}} {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = root
+		cmd.Env = append(os.Environ(), "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_SYSTEM=/dev/null")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatal(string(out))
+		}
+	}
+	os.WriteFile(filepath.Join(root, "dirty.txt"), []byte("x"), 0o644)
+	os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("x"), 0o644)
+	patch, err := gitx.Patch(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(patch)
+	shard := filepath.Join(s.Artifacts.Dir, hex.EncodeToString(sum[:])[:2])
+	os.MkdirAll(shard, 0o700)
+	os.Chmod(shard, 0o500) // the rename of the patch into place fails
+	t.Cleanup(func() { os.Chmod(shard, 0o700) })
+	a, pkg, err := Create(s, Request{WorkID: "W1", To: "agent:a", Purpose: "implement", Actor: "owner"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !a.Source.Dirty {
+		t.Fatal("the tree was meant to be dirty")
+	}
+	if a.PatchSHA != "" || strings.Contains(pkg, "--patch") || !strings.Contains(pkg, "NOT kept") {
+		t.Fatalf("patch_sha %q recorded for a patch that was not stored:\n%s", a.PatchSHA, pkg)
 	}
 }

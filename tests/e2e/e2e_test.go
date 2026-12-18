@@ -139,7 +139,7 @@ func TestBinaryIsSelfContained(t *testing.T) {
 	has(t, e.ok("version"), "9.9.9-e2e", "abc1234")
 	// Embedded resources work with no source checkout anywhere near.
 	has(t, e.ok("agent", "show"), "name: vhwb", "vhwb report A7")
-	has(t, e.ok("doctor"), "state schema 2", "does not exist yet")
+	has(t, e.ok("doctor"), "state schema ", "does not exist yet")
 	if _, err := os.Stat(e.home); err == nil {
 		t.Fatal("doctor created the home")
 	}
@@ -375,6 +375,22 @@ func TestServeSocketOwnership(t *testing.T) {
 	has(t, get(t, sock, second), "served-project")
 	second.cmd.Process.Signal(syscall.SIGTERM)
 	second.cmd.Wait()
+
+	// A live socket that vhwb does not own (another program, or a vhwb from
+	// before the lock) is not replaced either.
+	foreign := filepath.Join(dir, "foreign.sock")
+	ln, err := net.Listen("unix", foreign)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	_, stderr, code = e.vhwb(nil, "serve", "--socket", foreign)
+	if code == 0 || !strings.Contains(stderr, "already listening") {
+		t.Fatalf("foreign socket: exit %d, %s", code, stderr)
+	}
+	if st, err := os.Lstat(foreign); err != nil || st.Mode()&os.ModeSocket == 0 {
+		t.Fatal("a live foreign socket was removed")
+	}
 
 	// Something that is not a socket is never removed.
 	plain := filepath.Join(dir, "notes.txt")

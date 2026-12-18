@@ -96,8 +96,6 @@ type Overview struct {
 	Executions  []ExecView       `json:"executions"`
 	Resources   []ResourceView   `json:"resources"`
 	Attention   []string         `json:"attention"`
-	// AsOf: the overview shows every record numbered up to AsOf.
-	AsOf int `json:"as_of"`
 	// New lists ids created since the owner last marked the work as seen.
 	New []string `json:"new_since_seen"`
 
@@ -168,7 +166,7 @@ func ResourcePath(s *workspace.Session, r store.Resource) string {
 // Facts are the stored records of one work item, read together from one
 // consistent state of the store.
 type Facts struct {
-	// AsOf: every record numbered up to AsOf, and none after, is included.
+	// AsOf: see store.AsOf for which records it bounds.
 	AsOf        int
 	Work        store.Work
 	History     []store.Intent
@@ -232,7 +230,7 @@ func Build(s *workspace.Session, workID string, private bool) (*Overview, error)
 func Derive(s *workspace.Session, f *Facts, src gitx.Snapshot, private bool) *Overview {
 	w := f.Work
 	// Empty lists are [] in JSON, never null: consumers index them directly.
-	o := &Overview{ProjectID: s.Project.ID, ProjectName: s.Project.Name, Work: w, Source: src, AsOf: f.AsOf,
+	o := &Overview{ProjectID: s.Project.ID, ProjectName: s.Project.Name, Work: w, Source: src,
 		Corrections: []store.Entry{}, Ended: []Ended{}, Decisions: []store.Entry{}, Outcomes: []store.Entry{}, Candidates: []store.Entry{},
 		Observed: []store.Entry{}, Hypotheses: []store.Entry{}, Proposals: []store.Entry{},
 		Assignments: []AssignmentView{}, Results: []ResultView{}, Executions: []ExecView{}, Resources: []ResourceView{},
@@ -261,16 +259,14 @@ func Derive(s *workspace.Session, f *Facts, src gitx.Snapshot, private bool) *Ov
 		}
 	}
 	ended := map[string]Ended{}
-	kinds := map[string]string{}
 	for _, e := range entries {
-		kinds[e.ID] = e.Kind
-		if (e.Kind == "correction" || e.Kind == "retraction") && kinds[e.ReID] == "correction" {
-			if _, done := ended[e.ReID]; !done { // the store refuses a second ending
+		if e.Ends != "" {
+			if _, done := ended[e.Ends]; !done { // the store refuses a second ending
 				x := Ended{By: e.ID, How: "replaced"}
 				if e.Kind == "retraction" {
 					x.How, x.Reason = "withdrawn", e.Body
 				}
-				ended[e.ReID] = x
+				ended[e.Ends] = x
 			}
 		}
 	}
@@ -418,13 +414,4 @@ func Paths(paths []string, known bool, max int) string {
 		return strings.Join(paths, ", ")
 	}
 	return fmt.Sprintf("%s and %d more", strings.Join(paths[:max], ", "), len(paths)-max)
-}
-
-func (o *Overview) endedHas(id string) bool {
-	for _, x := range o.Ended {
-		if x.ID == id {
-			return true
-		}
-	}
-	return false
 }

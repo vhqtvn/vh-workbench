@@ -179,10 +179,14 @@ func (s *Store) Read(fn func(r *Store) error) error {
 	return fn(&r)
 }
 
-// AsOf identifies the committed state a reader sees: every work item, entry,
-// assignment, result, execution and attachment has an id number at or below
-// it exactly when it existed then. (Revisions and status updates are not
-// numbered; compare those by revision.)
+// AsOf is the highest id number allocated in the committed state a reader
+// sees. Records whose id is allocated in the same transaction that inserts
+// them — entries, results, executions, attachments, work items — exist in
+// that state exactly when their number is at or below it. Assignments are
+// not among them: an id reserved (ReserveID) by a handoff still being
+// prepared is counted but not yet visible. Revisions, status changes and an
+// execution finishing are not numbered at all. `check` relies on it only for
+// entries.
 func (s *Store) AsOf() (int, error) {
 	var n int
 	err := s.q.QueryRow(`SELECT n FROM seq`).Scan(&n)

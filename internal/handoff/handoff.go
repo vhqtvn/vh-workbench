@@ -91,8 +91,8 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 			if e.IntentRev < o.Intent.Rev {
 				tag = fmt.Sprintf("given under r%d, before the current objective; still in force", e.IntentRev)
 			}
-			if e.ReID != "" && ended(o, e.ReID) {
-				tag += ", replaces " + e.ReID
+			if e.Ends != "" {
+				tag += ", replaces " + e.Ends
 			}
 			fmt.Fprintf(&b, "- (%s, %s) %s\n", e.ID, tag, strings.ReplaceAll(e.Body, "\n", "\n  "))
 		}
@@ -192,48 +192,63 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 		add("Other assignments on this work", others, show)
 	}
 
-	m := Manifest{Budget: opt.Budget, Mandatory: mandatory, Included: []string{}, Omitted: []string{}, Retrieve: show}
-	if m.Budget > 0 && mandatory > m.Budget {
-		m.Overrun = mandatory - m.Budget
-	}
-	for _, s := range secs {
-		head := "## " + s.title + "\n\n"
-		// The newest items matter most; they are kept first and shown in
-		// their original order.
-		keep := make([]bool, len(s.items))
-		used := len(head) + 1
-		for k := len(s.items) - 1; k >= 0; k-- {
-			it := s.items[k]
-			if it.text == "" {
-				continue
-			}
-			if opt.Budget > 0 && s.hint != "" && b.Len()+used+len(it.text) > opt.Budget {
-				continue
-			}
-			keep[k], used = true, used+len(it.text)
-		}
-		var body strings.Builder
-		for k, it := range s.items {
-			switch {
-			case keep[k]:
-				body.WriteString(it.text)
-				if it.id != "" {
-					m.Included = append(m.Included, it.id)
+	// The budget covers the whole package, this manifest included: room
+	// for it is reserved, and grown if the first try did not fit.
+	fixed := b.String()
+	render := func(reserve int) (string, Manifest) {
+		var b strings.Builder
+		b.WriteString(fixed)
+		m := Manifest{Budget: opt.Budget, Mandatory: mandatory, Included: []string{}, Omitted: []string{}, Retrieve: show}
+		limit := opt.Budget - reserve
+		for _, s := range secs {
+			head := "## " + s.title + "\n\n"
+			// The newest items matter most; they are kept first and shown
+			// in their original order.
+			keep := make([]bool, len(s.items))
+			used := len(head) + 1
+			for k := len(s.items) - 1; k >= 0; k-- {
+				it := s.items[k]
+				if it.text == "" {
+					continue
 				}
-			case it.id != "":
-				m.Omitted = append(m.Omitted, it.id)
-			default:
-				m.OmittedOther++
+				if opt.Budget > 0 && s.hint != "" && b.Len()+used+len(it.text) > limit {
+					continue
+				}
+				keep[k], used = true, used+len(it.text)
+			}
+			var body strings.Builder
+			for k, it := range s.items {
+				switch {
+				case keep[k]:
+					body.WriteString(it.text)
+					if it.id != "" {
+						m.Included = append(m.Included, it.id)
+					}
+				case it.id != "":
+					m.Omitted = append(m.Omitted, it.id)
+				default:
+					m.OmittedOther++
+				}
+			}
+			if body.Len() > 0 {
+				b.WriteString(head + body.String() + "\n")
 			}
 		}
-		if body.Len() > 0 {
-			b.WriteString(head + body.String() + "\n")
+		m.Optional = b.Len() - mandatory
+		b.WriteString(m.text())
+		m.Size = b.Len()
+		if m.Budget > 0 && m.Size > m.Budget {
+			m.Overrun = m.Size - m.Budget
 		}
+		return b.String(), m
 	}
-	m.Optional = b.Len() - mandatory
-	b.WriteString(m.text())
-	m.Size = b.Len()
-	return b.String(), m
+	reserve := 0
+	pkg, m := render(reserve)
+	for try := 0; try < 8 && m.Overrun > 0 && m.Optional > 0; try++ {
+		reserve += m.Overrun
+		pkg, m = render(reserve)
+	}
+	return pkg, m
 }
 
 // Manifest says how a package was cut to size: nothing in it is a judgment
@@ -243,7 +258,8 @@ type Manifest struct {
 	Size      int `json:"size"`      // the whole package as handed over
 	Mandatory int `json:"mandatory"` // objective, history, corrections, brief, source, protocol: never cut
 	Optional  int `json:"optional"`  // bytes of optional items included
-	// Overrun: how far the mandatory part alone exceeds the budget.
+	// Overrun: how far the whole package exceeds the budget. Only the parts
+	// that are never cut (mandatory text and this manifest) can cause it.
 	Overrun      int      `json:"overrun,omitempty"`
 	Included     []string `json:"included"`
 	Omitted      []string `json:"omitted"`
@@ -259,8 +275,8 @@ func (m Manifest) text() string {
 	} else {
 		fmt.Fprintf(&b, "- No size budget. Everything above this section is %d bytes.\n", m.Mandatory+m.Optional)
 	}
-	if m.Overrun > 0 {
-		fmt.Fprintf(&b, "- The mandatory part alone is %d bytes over the budget. It was not cut: the objective, corrections and instructions are always given in full.\n", m.Overrun)
+	if m.Budget > 0 && m.Mandatory > m.Budget {
+		fmt.Fprintf(&b, "- The mandatory part alone exceeds the budget by %d bytes. It was not cut: the objective, corrections and instructions are always given in full.\n", m.Mandatory-m.Budget)
 	}
 	if len(m.Omitted)+m.OmittedOther == 0 {
 		b.WriteString("- Nothing was left out.\n")
@@ -280,15 +296,6 @@ func idList(ids []string, other int) string {
 		s += fmt.Sprintf("%d earlier item(s) without an id", other)
 	}
 	return s
-}
-
-func ended(o *view.Overview, id string) bool {
-	for _, x := range o.Ended {
-		if x.ID == id {
-			return true
-		}
-	}
-	return false
 }
 
 func protocol(a store.Assignment) string {
@@ -472,7 +479,10 @@ func CreateWithManifest(s *workspace.Session, r Request) (store.Assignment, stri
 		// If it cannot be kept the package says so instead of pointing at it.
 		var patch []byte
 		if patch, patchErr = gitx.Patch(snap.Root); patchErr == nil {
-			a.PatchSHA, _, patchErr = s.Artifacts.PutBytes(patch)
+			var sha string
+			if sha, _, patchErr = s.Artifacts.PutBytes(patch); patchErr == nil {
+				a.PatchSHA = sha
+			}
 		}
 	}
 	opt := Options{Budget: r.Budget, PatchErr: patchErr, OutputTail: func(e store.Execution, n int) string {

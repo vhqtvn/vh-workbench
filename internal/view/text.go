@@ -50,11 +50,11 @@ func Text(o *Overview) string {
 		sec("CORRECTIONS  (given verbatim to every participant)")
 		for _, e := range o.Corrections {
 			fmt.Fprintf(&b, " %s%s  %s\n", mark(e.ID), e.ID, strings.TrimLeft(indent(e.Body, "      "), " "))
-			if e.ReID != "" && o.endedHas(e.ReID) {
-				fmt.Fprintf(&b, "      (replaces %s)\n", e.ReID)
+			if e.Ends != "" {
+				fmt.Fprintf(&b, "      (replaces %s)\n", e.Ends)
 			}
 			if e.IntentRev < o.Intent.Rev {
-				fmt.Fprintf(&b, "      given under r%d and still in force under r%d: vhwb correct --re %s \"...\" replaces it, vhwb correct --withdraw %s \"why\" ends it\n", e.IntentRev, o.Intent.Rev, e.ID, e.ID)
+				fmt.Fprintf(&b, "      given under r%d and still in force under r%d: vhwb correct --replaces %s \"...\" replaces it, vhwb correct --withdraw %s \"why\" ends it\n", e.IntentRev, o.Intent.Rev, e.ID, e.ID)
 			}
 		}
 	}

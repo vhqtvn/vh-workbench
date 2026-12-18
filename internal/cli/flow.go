@@ -103,17 +103,15 @@ func buildCheck(s *workspace.Session, a store.Assignment) (checkReport, error) {
 	if err != nil {
 		return r, err
 	}
-	kinds := map[string]string{}
 	for _, e := range es {
-		kinds[e.ID] = e.Kind
 		if store.IDNum(e.ID) <= a.AsOf {
 			continue // the package already reflected it
 		}
-		if e.Kind == "correction" && kinds[e.ReID] == "correction" {
+		if e.Kind == "correction" && e.Ends != "" {
 			if r.Replaces == nil {
 				r.Replaces = map[string]string{}
 			}
-			r.Replaces[e.ID] = e.ReID
+			r.Replaces[e.ID] = e.Ends
 		}
 		switch e.Kind {
 		case "correction":
@@ -196,7 +194,7 @@ func cmdCheck(c *ctx, args []string) error {
 		if len(r.Withdrawn) > 0 {
 			fmt.Fprintf(w, "\nCORRECTIONS WITHDRAWN by the owner since this assignment was prepared (no longer in force):\n")
 			for _, e := range r.Withdrawn {
-				fmt.Fprintf(w, "  %s, withdrawn by %s: %s\n", e.ReID, e.ID, e.Body)
+				fmt.Fprintf(w, "  %s, withdrawn by %s: %s\n", e.Ends, e.ID, e.Body)
 			}
 		}
 		if len(r.NewCorrections)+len(r.Withdrawn) > 0 {

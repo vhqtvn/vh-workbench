@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/vhqtvn/vh-workbench/internal/web"
 )
@@ -69,7 +70,7 @@ func cmdServe(c *ctx, args []string) error {
 // of the server; the kernel releases it however the process ends. So:
 // another live server holds the lock and this one refuses rather than
 // replacing its socket; a socket left by a killed server is stale exactly
-// when the lock can be taken, and is removed; anything at p that is not a
+// when the lock can be taken and nothing answers on it, and is removed; anything at p that is not a
 // socket is never removed. The lock file itself is left in place: removing
 // it would let a third process lock a different file for the same path.
 func listenUnix(p string) (net.Listener, func(), error) {
@@ -97,7 +98,15 @@ func listenUnix(p string) (net.Listener, func(), error) {
 			lock.Close()
 			return nil, nil, fmt.Errorf("%s exists and is not a socket; it was left untouched — choose another path", p)
 		}
-		os.Remove(p) // we hold the lock, so no live server owns this socket
+		// The lock proves no vhwb holding it serves here, not that nothing
+		// does: a vhwb from before the lock, or another program, may be
+		// listening. Only a socket nobody answers on is stale.
+		if conn, err := net.DialTimeout("unix", p, time.Second); err == nil {
+			conn.Close()
+			lock.Close()
+			return nil, nil, fmt.Errorf("something is already listening on %s (not holding vhwb's lock: another program or an older vhwb); it was left alone", p)
+		}
+		os.Remove(p)
 	}
 	ln, err := net.Listen("unix", p)
 	if err != nil {

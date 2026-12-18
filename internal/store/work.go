@@ -203,22 +203,28 @@ func (s *Store) Revise(workID string, base int, text, reason, actor string) (Int
 // or choices.
 var EntryKinds = []string{"note", "correction", "observation", "hypothesis", "proposal", "decision", "candidate", "outcome", "retraction"}
 
-// A correction whose re_id names another correction replaces it; a
-// retraction (re_id, body = the reason) withdraws one. Either way the earlier
+// A correction with `ends` set replaces that correction; a retraction
+// (`ends`, body = the reason) withdraws it. Either way the earlier
 // correction is kept and shown as no longer in force. Nothing else ends a
 // correction: a new objective revision does not.
 
 type Entry struct {
-	ID           string `json:"id"`
-	WorkID       string `json:"work_id"`
-	Kind         string `json:"kind"`
-	Private      bool   `json:"private,omitempty"`
-	Author       string `json:"author"`
-	IntentRev    int    `json:"intent_rev"`
+	ID      string `json:"id"`
+	WorkID  string `json:"work_id"`
+	Kind    string `json:"kind"`
+	Private bool   `json:"private,omitempty"`
+	Author  string `json:"author"`
+	// IntentRev is the objective current when the entry was recorded. For an
+	// entry made for an assignment, the objective it bears on is the
+	// assignment's (see view.Attribution).
+	IntentRev    int    `json:"objective_rev_at_record"`
 	AssignmentID string `json:"assignment_id,omitempty"`
 	ReID         string `json:"re,omitempty"`
-	Body         string `json:"body"`
-	CreatedAt    string `json:"created_at"`
+	// Ends: the correction this entry ends — a correction replacing it or a
+	// retraction withdrawing it. Never inferred from ReID.
+	Ends      string `json:"ends,omitempty"`
+	Body      string `json:"body"`
+	CreatedAt string `json:"created_at"`
 }
 
 // AddEntry appends an entry stamped with the objective revision current at
@@ -246,12 +252,21 @@ func (s *Store) AddEntry(e Entry) (Entry, error) {
 		if err := endsCorrection(tx, e); err != nil {
 			return err
 		}
+		if e.AssignmentID != "" {
+			var work string
+			if err := tx.QueryRow(`SELECT work_id FROM assignment WHERE id=?`, e.AssignmentID).Scan(&work); err != nil {
+				return notFound("assignment", e.AssignmentID, err)
+			}
+			if work != e.WorkID {
+				return fmt.Errorf("%s belongs to %s, not %s", e.AssignmentID, work, e.WorkID)
+			}
+		}
 		if e.ID, err = nextID(tx, "N"); err != nil {
 			return err
 		}
 		e.IntentRev, e.CreatedAt = cur.Rev, s.now()
-		_, err = tx.Exec(`INSERT INTO entry(id,work_id,kind,private,author,intent_rev,assignment_id,re_id,body,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-			e.ID, e.WorkID, e.Kind, e.Private, e.Author, e.IntentRev, nullStr(e.AssignmentID), nullStr(e.ReID), e.Body, e.CreatedAt)
+		_, err = tx.Exec(`INSERT INTO entry(id,work_id,kind,private,author,intent_rev,assignment_id,re_id,ends,body,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+			e.ID, e.WorkID, e.Kind, e.Private, e.Author, e.IntentRev, nullStr(e.AssignmentID), nullStr(e.ReID), nullStr(e.Ends), e.Body, e.CreatedAt)
 		return err
 	})
 	return e, err
@@ -262,37 +277,36 @@ func (s *Store) AddEntry(e Entry) (Entry, error) {
 // same work item. Two owners' edits racing to end the same correction cannot
 // both succeed.
 func endsCorrection(tx *sql.Tx, e Entry) error {
-	if e.Kind == "retraction" && e.ReID == "" {
+	switch {
+	case e.Kind == "retraction" && e.Ends == "":
 		return fmt.Errorf("a retraction must name the correction it withdraws")
-	}
-	if e.ReID == "" || (e.Kind != "retraction" && e.Kind != "correction") {
+	case e.Ends == "":
 		return nil
+	case e.Kind != "retraction" && e.Kind != "correction":
+		return fmt.Errorf("only a correction or a retraction can end a correction")
 	}
 	var kind, work string
-	err := tx.QueryRow(`SELECT kind, work_id FROM entry WHERE id=?`, e.ReID).Scan(&kind, &work)
+	err := tx.QueryRow(`SELECT kind, work_id FROM entry WHERE id=?`, e.Ends).Scan(&kind, &work)
 	if err == sql.ErrNoRows {
-		return fmt.Errorf("%s not found", e.ReID)
+		return fmt.Errorf("%s not found", e.Ends)
 	}
 	if err != nil {
 		return err
 	}
 	if kind != "correction" {
-		if e.Kind == "retraction" {
-			return fmt.Errorf("%s is a %s, not a correction; only corrections are withdrawn", e.ReID, kind)
-		}
-		return nil // a correction responding to a proposal or observation
+		return fmt.Errorf("%s is a %s, not a correction; only corrections are replaced or withdrawn", e.Ends, kind)
 	}
 	if work != e.WorkID {
-		return fmt.Errorf("%s belongs to %s, not %s", e.ReID, work, e.WorkID)
+		return fmt.Errorf("%s belongs to %s, not %s", e.Ends, work, e.WorkID)
 	}
 	var by, byKind string
-	err = tx.QueryRow(`SELECT id, kind FROM entry WHERE re_id=? AND kind IN ('correction','retraction') ORDER BY CAST(substr(id,2) AS INTEGER) LIMIT 1`, e.ReID).Scan(&by, &byKind)
+	err = tx.QueryRow(`SELECT id, kind FROM entry WHERE ends=? ORDER BY CAST(substr(id,2) AS INTEGER) LIMIT 1`, e.Ends).Scan(&by, &byKind)
 	if err == nil {
 		how := "replaced by"
 		if byKind == "retraction" {
 			how = "withdrawn by"
 		}
-		return fmt.Errorf("%s is no longer in force (%s %s); replace or withdraw %s instead, or give a new correction", e.ReID, how, by, by)
+		return fmt.Errorf("%s is no longer in force (%s %s); replace or withdraw %s instead, or give a new correction", e.Ends, how, by, by)
 	}
 	if err != sql.ErrNoRows {
 		return err
@@ -307,11 +321,11 @@ func nullStr(s string) any {
 	return s
 }
 
-const entryCols = `id,work_id,kind,private,author,intent_rev,COALESCE(assignment_id,''),COALESCE(re_id,''),body,created_at`
+const entryCols = `id,work_id,kind,private,author,intent_rev,COALESCE(assignment_id,''),COALESCE(re_id,''),COALESCE(ends,''),body,created_at`
 
 func scanEntry(r interface{ Scan(...any) error }) (Entry, error) {
 	var e Entry
-	err := r.Scan(&e.ID, &e.WorkID, &e.Kind, &e.Private, &e.Author, &e.IntentRev, &e.AssignmentID, &e.ReID, &e.Body, &e.CreatedAt)
+	err := r.Scan(&e.ID, &e.WorkID, &e.Kind, &e.Private, &e.Author, &e.IntentRev, &e.AssignmentID, &e.ReID, &e.Ends, &e.Body, &e.CreatedAt)
 	return e, err
 }
 

@@ -32,6 +32,11 @@ func (s Store) Put(r io.Reader) (sha string, size int64, err error) {
 	defer os.Remove(tmp.Name())
 	h := sha256.New()
 	size, err = io.Copy(io.MultiWriter(tmp, h), r)
+	if err == nil {
+		// On disk before anything refers to it: a record committed after
+		// Put returns must not name a blob a power cut can still lose.
+		err = tmp.Sync()
+	}
 	if cerr := tmp.Close(); err == nil {
 		err = cerr
 	}
@@ -40,13 +45,22 @@ func (s Store) Put(r io.Reader) (sha string, size int64, err error) {
 	}
 	sha = hex.EncodeToString(h.Sum(nil))
 	dst := s.path(sha)
-	if _, err := os.Stat(dst); err == nil {
-		return sha, size, nil
+	if st, err := os.Stat(dst); err == nil && st.Size() == size {
+		return sha, size, nil // already stored (a truncated copy is replaced below)
 	}
 	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
 		return "", 0, err
 	}
-	return sha, size, os.Rename(tmp.Name(), dst)
+	// The id is returned only once the blob is in place, so a caller cannot
+	// record an id whose content was never stored.
+	if err := os.Rename(tmp.Name(), dst); err != nil {
+		return "", 0, err
+	}
+	if d, err := os.Open(filepath.Dir(dst)); err == nil {
+		d.Sync()
+		d.Close()
+	}
+	return sha, size, nil
 }
 
 func (s Store) PutBytes(b []byte) (string, int64, error) {
