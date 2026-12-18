@@ -320,3 +320,33 @@ func TestAPackageForStoppedWorkSaysSo(t *testing.T) {
 	t.Setenv("VHWB_ACTOR", "agent:c")
 	mustContain(t, e.ok(dir, "show", "A3", "--raw"), "**The work item W1 was parked when this package was prepared — waiting for the spec.**", "vhwb check A3")
 }
+
+// A correction added after the handoff and withdrawn since was listed by
+// check under "NEW CORRECTIONS" as if in force, next to its own withdrawal,
+// with advice to report blocked over a conflict that did not exist.
+func TestCheckMarksANewCorrectionThatHasEndedSince(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	e.ok(dir, "handoff", "--to", "agent:c")          // A2
+	e.ok(dir, "correct", "use tabs")                 // N3
+	e.ok(dir, "correct", "--withdraw", "N3", "no")   // N4
+	e.ok(dir, "correct", "keep v1 clients")          // N5
+	e.ok(dir, "correct", "--replaces", "N5", "v1+2") // N6
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	out := e.ok(dir, "check", "A2")
+	mustContain(t, out, "N3 — NO LONGER IN FORCE: ended by N4; do not follow it: use tabs", "N5 — NO LONGER IN FORCE: ended by N6", "N6 (replaces N5 — stop following N5): v1+2", "seem to conflict")
+	if strings.Contains(out, "N6 — NO LONGER") {
+		t.Fatal("N6 is in force")
+	}
+	if str(e.js(dir, "check", "A2"), "corrections_since_ended", "N3") != "N4" {
+		t.Fatal("json")
+	}
+	t.Setenv("VHWB_ACTOR", "")
+	e.ok(dir, "handoff", "--to", "agent:d")        // A7
+	e.ok(dir, "correct", "use spaces")             // N8
+	e.ok(dir, "correct", "--withdraw", "N8", "no") // N9
+	t.Setenv("VHWB_ACTOR", "agent:d")
+	if out := e.ok(dir, "check", "A7"); strings.Contains(out, "seem to conflict") {
+		t.Fatalf("nothing new is in force, yet:\n%s", out)
+	}
+}

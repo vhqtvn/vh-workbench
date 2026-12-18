@@ -75,3 +75,4 @@ All in `internal/cli/*_test.go` unless noted.
 | `show` of an entry says what was recorded later about it: the correction or retraction that ended it, the owner's decisions on it; the package that listed it is not rewritten | `TestShowAnEntrySaysWhatWasRecordedLaterAboutIt` |
 | The owner's web item pages show the same later facts as the commands: a result's readings, the runs given a run's output, what ended a correction; a reading's id opens its result; the package page is unchanged | `TestWebItemPagesSayWhatWasRecordedLater` |
 | A package prepared while its work item is parked or closed says so, with the owner's note, and `handoff` warns; a package for active work does not mention status | `TestAPackageForStoppedWorkSaysSo` |
+| `check` marks a correction added since the handoff that has itself been replaced or withdrawn as no longer in force, and advises on conflicts only while a new correction is in force | `TestCheckMarksANewCorrectionThatHasEndedSince` |

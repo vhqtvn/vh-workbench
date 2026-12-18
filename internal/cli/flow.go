@@ -95,6 +95,10 @@ type checkReport struct {
 	NewCorrections   []store.Entry    `json:"corrections_since,omitempty"`
 	// Withdrawn: retractions since; each names the correction (re) it ends.
 	Withdrawn []store.Entry `json:"corrections_withdrawn_since,omitempty"`
+	// EndedSince: corrections listed in NewCorrections that were themselves
+	// replaced or withdrawn later, and the entry that ended each. They are no
+	// longer in force.
+	EndedSince map[string]string `json:"corrections_since_ended,omitempty"`
 	// Replaces: new corrections that replace an earlier correction, and which.
 	Replaces       map[string]string `json:"replaces,omitempty"`
 	SourceNow      gitx.Snapshot     `json:"source_now"`
@@ -129,9 +133,21 @@ func buildCheck(s *workspace.Session, a store.Assignment) (checkReport, error) {
 	if err != nil {
 		return r, err
 	}
+	endedBy := map[string]string{}
+	for _, e := range es {
+		if e.Ends != "" {
+			endedBy[e.Ends] = e.ID
+		}
+	}
 	for _, e := range es {
 		if store.IDNum(e.ID) <= a.AsOf {
 			continue // the package already reflected it
+		}
+		if e.Kind == "correction" && endedBy[e.ID] != "" {
+			if r.EndedSince == nil {
+				r.EndedSince = map[string]string{}
+			}
+			r.EndedSince[e.ID] = endedBy[e.ID]
 		}
 		if e.Kind == "correction" && e.Ends != "" {
 			if r.Replaces == nil {
@@ -233,6 +249,9 @@ func cmdCheck(c *ctx, args []string) error {
 				if old := r.Replaces[e.ID]; old != "" {
 					re = " (replaces " + old + " — stop following " + old + ")"
 				}
+				if by := r.EndedSince[e.ID]; by != "" {
+					re += " — NO LONGER IN FORCE: ended by " + by + "; do not follow it"
+				}
 				fmt.Fprintf(w, "  %s%s: %s\n", e.ID, re, e.Body)
 			}
 		}
@@ -242,7 +261,7 @@ func cmdCheck(c *ctx, args []string) error {
 				fmt.Fprintf(w, "  %s, withdrawn by %s: %s\n", e.Ends, e.ID, e.Body)
 			}
 		}
-		if len(r.NewCorrections)+len(r.Withdrawn) > 0 {
+		if len(r.NewCorrections) > len(r.EndedSince) {
 			fmt.Fprintf(w, "If corrections now seem to conflict, do not choose between them: report blocked naming both.\n")
 		}
 		fmt.Fprintf(w, "\nsource at handoff: %s\nsource now:        %s", a.Source.Short(), r.SourceNow.Short())
