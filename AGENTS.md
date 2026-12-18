@@ -43,7 +43,9 @@ untrue later (stale, late, superseded, "needs attention") is computed in
 - No command writes into a project directory except `init --write-project-file` and `agent install`.
 - A note never changes the objective. A revision never rewrites history. A second revision from the same base fails.
 - A result keeps the objective revision of its assignment, whatever is current when it arrives.
-- Private notes never enter a handoff package, at any purpose or budget.
+- Private notes never enter a handoff package, at any purpose or budget; nor does an owner's `run --private` until `vhwb share`.
+- An independent participant's suggested paths (guide, find, work show, show) withhold what their package withholds, until they report.
+- Stored bytes are shown as the recorded ones only if they match their digest; `show --raw` never prints other bytes silently.
 - Only `vhwb run` creates execution records; an unfinished one is "unknown", not failed.
 - Declaring a project id in `.vhwb/project.yml` binds nothing.
 - Reading state never writes to the repository, including `.git/index` (git runs with `--no-optional-locks`).

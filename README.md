@@ -48,6 +48,8 @@ Meanwhile, or afterwards, you:
 
     vhwb note "is latency really the complaint?"          # private; never shown to an agent
     vhwb run --checks "position kept at #40" -- ./trial -at 40     # your own example
+    vhwb run --private -- ./trial -at 91        # a try only you see, until `vhwb share X9`
+    vhwb compare X3 X9                          # what is the same, what differs, what was never recorded
     vhwb revise --reason "trial: I get thrown to the end" \
          "Keep my reading position when reading in the middle; follow new messages at the end."
     vhwb work show                              # the whole picture

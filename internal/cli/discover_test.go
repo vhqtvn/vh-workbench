@@ -222,7 +222,8 @@ func TestRepresentativeTasksFindTheirCapability(t *testing.T) {
 		{"independent investigation without inheriting a previous reviewer's conclusions", "handoff", 3},
 		{"replace an earlier correction", "correct", 1},
 		{"what is different between two test runs", "compare", 2},
-		{"what are the known limitations", "design#known-gaps", 3},
+		// Either section of known gaps answers this.
+		{"what are the known limitations", "design#known-gaps|design#limits-of-privacy-comparison-and-source-checks", 3},
 		{"open the web view through a reverse proxy socket", "serve", 1},
 		{"troubleshoot a broken installation", "doctor", 2},
 		{"record test results as evidence rather than a claim", "run", 2},
@@ -231,7 +232,9 @@ func TestRepresentativeTasksFindTheirCapability(t *testing.T) {
 		hits := discover.Search(items, c.query, c.within)
 		found := false
 		for _, h := range hits {
-			found = found || h.ID == c.want
+			for _, w := range strings.Split(c.want, "|") {
+				found = found || h.ID == w
+			}
 		}
 		if !found {
 			var got []string

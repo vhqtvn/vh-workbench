@@ -66,6 +66,7 @@ assignment earlier conclusions are withheld, in the package and in what
     vhwb add hypothesis  --for A7 "a possible explanation"
     vhwb add proposal    --for A7 "a different approach, decomposition or objective"
     vhwb add candidate   --for A7 "where the current solution is: commit, files, how to try it"
+    vhwb compare X3 X9                 # side by side, by id; nothing is re-run
 
 Run tests and tools through `vhwb run` when their outcome matters: the
 workbench records the real exit code, output and source state. Writing "tests

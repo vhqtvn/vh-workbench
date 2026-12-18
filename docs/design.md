@@ -129,8 +129,10 @@ Commands that carry the owner's authority (revise, note, correct, decision,
 outcome, reconcile, withdraw, close, agent install) refuse when the caller
 has set `VHWB_ACTOR` to someone else. An agent that ignores its instructions
 can simply not set it: this prevents honest mistakes, not hostile agents.
-Private notes are likewise hidden from participants by the CLI, not
-encrypted. *Revisit if* agents are ever run that should not be trusted with
+Private notes, the owner's private tries (`run --private`) and, for an
+independent participant until they report, earlier conclusions are likewise
+hidden by the CLI — one read rule for packages, `work show`, `show`,
+`find`, `compare` — not encrypted. *Revisit if* agents are ever run that should not be trusted with
 the owner's shell account; the fix is then OS-level separation, not flags.
 
 ### 7. A handoff is a selection with pointers, not a summary
@@ -213,6 +215,56 @@ its own. So discovery is part of each feature, not a list kept elsewhere:
 *Revisit if* tasks stop being found by word matching — first by improving the
 descriptions, then by more structure, before anything model-based.
 
+### 12. Two runs are compared, not explained (choice)
+
+`compare X Y` lists, aspect by aspect, what is the same, what differs and
+what was never recorded (environment, tool versions, files read without
+`--input`): command, directory, inputs, source with the files that differ,
+criterion, objective, participant, exit status, and the output lines that
+differ, bounded. It draws no conclusion: two differences next to each other
+are not a cause and its effect, and an exit status is not the objective
+met. Output is compared only after its digest is checked.
+
+Judging old output under a new criterion is a new run whose input is the
+stored output (`run --stdin-from X`); the old run is neither re-run nor
+edited, and nothing re-executes a recorded command by itself. A run made
+under an objective revision that is no longer current is marked so; whether
+it still applies is the owner's reading (`add observation --re X`), which
+then travels with the run into later packages.
+
+*Found from:* a recorded session where the owner's sample one row lower was
+judged by the example program under a different criterion, visible only by
+reading two outputs side by side; and a latency run whose condition was an
+implicit default. *Revisit if* comparisons of more than two runs, or of
+runs across projects, are needed in practice.
+
+### 13. A try is not a delegation (choice)
+
+The owner can try something without telling anyone: `run --private` keeps a
+run like a private note — never in a package, invisible to participants
+(an id that does not exist, as for a note) — and `share X` hands it over
+explicitly, as an appended entry. Visibility is derived from that entry;
+the run itself only records that it started as a try. Sharing revises
+nothing and changes no package already handed over. Attachments have no
+private form yet: an attached file is visible to participants.
+
+### 14. Stored bytes are checked where they are used; a path is not an identity
+
+Artifacts are content-addressed, so every read checks the digest of the
+bytes it returns, and a write replaces a blob whose content does not match
+its name. Lists say a kept copy is *stored*; opening it says *verified*,
+*corrupt* or *missing*; `doctor` checks everything. A file referenced in
+place is *changed* when its bytes differ, and names the checkout it was
+attached in when that is another one; `show --raw` refuses to print bytes
+that are not the recorded ones unless asked for the current file.
+
+The registry binds a path. A different repository can appear at that path;
+records made from it name commits, so a derived check looks for those
+commits in the repository there now, and warns (status, work show, doctor,
+and every command that records evidence) when some are absent. It does not
+decide between "another repository" and "rewritten, pruned history", and
+does not block: the owner confirms by binding again.
+
 ## Reused from vh-agent-harness
 
 - `install.sh` (adapted: user bin dir by default, checksum mandatory).
@@ -230,7 +282,14 @@ manifests, roster/governance, the large `doctor`, self-update (see below).
 - **No export/import or backup** of a project's state; copy `projects/<id>/` by hand for now.
 - **No live local-model run.** Continuation packages are tested structurally, and one implement handoff was run by a live frontier subagent; none on a real small model.
 - **No place for reusable methods or tools.** "Has this been measured before?" is answered only by recorded runs and attachments (`vhwb find --work`).
-- **Discovery is word matching.** Synonyms that share no prefix are not found; the remedy so far is better command descriptions.
+- **Discovery is English word matching.** Synonyms that share no prefix are not found, and queries in another language (Vietnamese was tried) find nothing unless they share words with the English text; the remedy so far is better command descriptions. Ranking ties are fragile: one representative query sits 0.01 points from its neighbour.
 - **linux/arm64 and darwin binaries are cross-compiled and packaged but have not been executed** by the author; CI runs the tests on arm64 Linux and macOS once pushed.
 - **Untracked file content is not captured** in dirty handoffs.
 - **One owner identity per home**; no notion of several humans.
+
+### Limits of privacy, comparison and source checks
+
+- **Privacy and independence are cooperative.** Private notes and tries, and what an independent participant should not read yet, are filtered by the CLI for whoever `VHWB_ACTOR` names; `--as owner` or reading the store directly shows everything.
+- **A different repository at a bound path** is noticed only once something has been recorded from that path, and not if the new repository's commits are byte-identical to recorded ones.
+- **compare sees only what was recorded.** Defaults a program applies, files it read without `--input`, the environment and tool versions are not recorded; compare says so rather than guessing.
+- **Output dropped at capture is gone.** A run keeps the first and last 16 MiB; paging cannot recover the middle.
