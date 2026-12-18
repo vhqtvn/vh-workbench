@@ -134,3 +134,38 @@ func TestAFileWithTheSameBytesAsStoredOutputIsNotItsReader(t *testing.T) {
 		t.Fatal("a file with other bytes is listed")
 	}
 }
+
+// The owner closed W1 while A2 was open. `check A2`, the command a
+// participant runs to learn whether their assignment is still current, was
+// the same as if nothing had happened: "OBJECTIVE UNCHANGED", exit 0 with
+// --exit-code. It now says the work item is closed (or parked), with the
+// owner's note, without claiming when that happened (a handoff on parked
+// work is allowed); reopening makes it current again.
+func TestCheckSaysTheWorkItemWasClosed(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	e.ok(dir, "handoff", "--to", "agent:c") // A2
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	if _, _, code := e.run(dir, "check", "A2", "--exit-code"); code != 0 {
+		t.Fatalf("exit %d before anything changed", code)
+	}
+	t.Setenv("VHWB_ACTOR", "")
+	for _, c := range []struct{ sub, status string }{{"close", "CLOSED"}, {"park", "PARKED"}} {
+		e.ok(dir, "work", c.sub, "W1", "-m", "not needed any more")
+		t.Setenv("VHWB_ACTOR", "agent:c")
+		out, _, code := e.run(dir, "check", "A2", "--exit-code")
+		if code != 3 {
+			t.Fatalf("%s: check --exit-code exit %d, want 3", c.sub, code)
+		}
+		mustContain(t, out, "THE WORK ITEM W1 IS "+c.status+" — not needed any more", "this assignment itself was not withdrawn")
+		if st := str(e.js(dir, "check", "A2"), "work_status"); st != strings.ToLower(c.status) {
+			t.Fatalf("json work_status %q", st)
+		}
+		t.Setenv("VHWB_ACTOR", "")
+		e.ok(dir, "work", "reopen", "W1")
+	}
+	t.Setenv("VHWB_ACTOR", "agent:c")
+	if out := e.ok(dir, "check", "A2"); strings.Contains(out, "THE WORK ITEM") {
+		t.Fatalf("reopened work still reported as stopped:\n%s", out)
+	}
+}

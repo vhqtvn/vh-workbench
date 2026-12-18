@@ -103,6 +103,10 @@ type checkReport struct {
 	// AssignmentWithdrawn: the owner stopped expecting a report. Nothing
 	// was stopped: no process is signalled by a withdrawal.
 	AssignmentWithdrawn bool `json:"assignment_withdrawn"`
+	// WorkStatus is the work item's status now. It may be parked or closed
+	// while the assignment is open; nothing ties the two together.
+	WorkStatus    string `json:"work_status"`
+	WorkCloseNote string `json:"work_close_note,omitempty"`
 }
 
 func buildCheck(s *workspace.Session, a store.Assignment) (checkReport, error) {
@@ -164,7 +168,7 @@ func relation(s *workspace.Session, pinned, now gitx.Snapshot) gitx.Relation {
 
 func cmdCheck(c *ctx, args []string) error {
 	fs := c.flags("check")
-	exit := fs.Bool("exit-code", false, "exit 3 when the objective changed, a correction was added, replaced or withdrawn, or the assignment was withdrawn")
+	exit := fs.Bool("exit-code", false, "exit 3 when the objective changed, a correction was added, replaced or withdrawn, the assignment was withdrawn, or the work item was parked or closed")
 	pos, _, err := c.parse(args)
 	if err != nil {
 		return err
@@ -185,7 +189,11 @@ func cmdCheck(c *ctx, args []string) error {
 		return err
 	}
 	r.AssignmentWithdrawn = a.Status == "withdrawn"
-	if *exit && (r.ObjectiveChanged || len(r.NewCorrections) > 0 || len(r.Withdrawn) > 0 || r.AssignmentWithdrawn) {
+	if w, err := s.Store.Work(a.WorkID); err == nil {
+		r.WorkStatus, r.WorkCloseNote = w.Status, w.CloseNote
+	}
+	stopped := r.WorkStatus == "closed" || r.WorkStatus == "parked"
+	if *exit && (r.ObjectiveChanged || len(r.NewCorrections) > 0 || len(r.Withdrawn) > 0 || r.AssignmentWithdrawn || stopped) {
 		c.exit = 3
 	}
 	return c.emit(r, func(w io.Writer) {
@@ -196,6 +204,13 @@ func cmdCheck(c *ctx, args []string) error {
 				note = " — " + view.Clip(a.CloseNote, 200)
 			}
 			fmt.Fprintf(w, "THIS ASSIGNMENT WAS WITHDRAWN by the owner%s.\nThe owner has stopped waiting for a report on it. That stops nothing that is running: if you are still working on it, stop, unless the owner tells you otherwise. A report sent anyway is kept, not treated as answering current work.\n\n", note)
+		}
+		if stopped {
+			note := ""
+			if r.WorkCloseNote != "" {
+				note = " — " + view.Clip(r.WorkCloseNote, 200)
+			}
+			fmt.Fprintf(w, "THE WORK ITEM %s IS %s%s.\nThe owner has %s it; this assignment itself was not withdrawn. Ask before doing more: a report is still kept and shown to the owner.\n\n", a.WorkID, strings.ToUpper(r.WorkStatus), note, r.WorkStatus)
 		}
 		if !r.ObjectiveChanged {
 			fmt.Fprintf(w, "OBJECTIVE UNCHANGED (r%d, %s):\n%s\n", r.Current.Rev, handoff.RecordedBy(r.Current.Author, s.Config.Owner), indentText(r.Current.Text))
