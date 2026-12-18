@@ -102,7 +102,7 @@ func TestDirtyWorkingTreeIsPartOfSourceIdentity(t *testing.T) {
 	if str(b, "assignment", "source", "dirty_hash") == str(src, "dirty_hash") {
 		t.Fatal("changing an untracked file did not change the source fingerprint")
 	}
-	mustContain(t, e.ok(dir, "check", "A2"), "uncommitted changes differ", "files that differ from the handoff source", "untracked.txt")
+	mustContain(t, e.ok(dir, "check", "A2"), "uncommitted changes differ", "paths Git lists as changed since the handoff source", "untracked.txt")
 
 	// Committing the same content leaves a commit-to-commit comparison.
 	git(t, dir, "add", ".")

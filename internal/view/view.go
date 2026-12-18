@@ -50,7 +50,7 @@ type ExecView struct {
 	// SourceTracked is false when the run or the present has no git
 	// snapshot: whether the source changed cannot then be told.
 	SourceTracked bool `json:"source_tracked"`
-	// ChangedSince names the files that differ between the source the
+	// ChangedSince names the paths Git lists as changed between the source the
 	// command ran on and the source now; nil with ChangedKnown=false when
 	// that could not be determined.
 	ChangedSince []string `json:"changed_since,omitempty"`
@@ -497,7 +497,7 @@ func Derive(s *workspace.Session, f *Facts, src gitx.Snapshot, private bool) *Ov
 		ev.SourceTracked = e.Source.Git && o.Source.Git
 		if !ev.SourceCurrent && ev.SourceTracked {
 			ev.ChangedSince, ev.ChangedKnown = gitx.Changed(s.Workspace.Path, e.Source, o.Source)
-			ev.ChangedInputs = changedInputs(e, s.Workspace.Path, ev.ChangedSince)
+			ev.ChangedInputs = changedInputs(e, s.Workspace.Path, o.Source.Root, ev.ChangedSince)
 		}
 		if e.OutputSHA != "" {
 			if _, err := s.Artifacts.Path(e.OutputSHA); err != nil {
@@ -539,52 +539,66 @@ func clip(s string, n int) string {
 // Clip shortens text to one line of at most n runes.
 func Clip(s string, n int) string { return clip(s, n) }
 
-// Paths renders a list of changed files for one line: the first few, then a count.
-// ChangedInput is a file that changed since a run and that the run
-// recorded reading.
+// ChangedInput is a path Git lists as changed since a run that the run had
+// declared with --input. SHA256 is the digest vhwb took of the declared file
+// before the command started; whether the command then read it, all of it or
+// none, is not recorded. Now describes the path in this workspace, without
+// reading it: "not_found" (nothing there), "present" (something is there; its
+// bytes were not compared, and Git listing a path does not mean they differ)
+// or "unknown" (it could not be looked at). Gone is Now == "not_found"; false
+// is not evidence that the file is there or that it differs.
 type ChangedInput struct {
 	Path   string `json:"path"`
-	SHA256 string `json:"sha256"` // what the run read
-	Gone   bool   `json:"gone"`   // no file at that path now
+	SHA256 string `json:"sha256"`
+	Now    string `json:"now"`
+	Gone   bool   `json:"gone"`
 }
 
-// changedInputs matches the changed paths (relative to the run's git root)
-// with the files the run recorded reading (relative to the workspace).
-func changedInputs(e store.Execution, ws string, changed []string) []ChangedInput {
+// changedInputs matches the paths Git lists as changed (relative to the
+// repository root) with the files the run declared (relative to the
+// workspace), by their place in the repository, so that a run made in
+// another checkout of it is matched too. The path is looked at here only.
+func changedInputs(e store.Execution, ws, root string, changed []string) []ChangedInput {
+	rel, err := filepath.Rel(root, ws)
+	if root == "" || err != nil || strings.HasPrefix(rel, "..") {
+		return nil
+	}
 	var out []ChangedInput
 	for _, p := range changed {
-		abs := filepath.Join(e.Source.Root, p)
 		for _, in := range e.Inputs {
-			if in.FromRun != "" || in.SHA256 == "" || filepath.Join(ws, in.Path) != abs {
+			if in.FromRun != "" || in.SHA256 == "" || filepath.Join(rel, in.Path) != filepath.Clean(p) {
 				continue
 			}
-			_, err := os.Lstat(abs)
-			out = append(out, ChangedInput{Path: p, SHA256: in.SHA256, Gone: errors.Is(err, os.ErrNotExist)})
+			c := ChangedInput{Path: p, SHA256: in.SHA256, Now: "present"}
+			if _, err := os.Lstat(filepath.Join(ws, in.Path)); errors.Is(err, os.ErrNotExist) {
+				c.Now, c.Gone = "not_found", true
+			} else if err != nil {
+				c.Now = "unknown"
+			}
+			out = append(out, c)
 		}
 	}
 	return out
 }
 
-// ChangedInputsLine says, for the changed files a run read, which bytes it
-// read; "" when there are none.
+// ChangedInputsLine says, for the changed paths a run declared, what vhwb
+// hashed before it started and what is at the path here now; "" when none.
 func ChangedInputsLine(cs []ChangedInput) string {
 	var parts []string
 	for _, c := range cs {
-		now := "different now"
-		if c.Gone {
-			now = "deleted now"
-		}
-		parts = append(parts, fmt.Sprintf("%s: the run read sha256:%s (recorded); %s", LineSafe(c.Path), short(c.SHA256), now))
+		now := map[string]string{"not_found": "not found here now", "present": "still here, current bytes not compared", "unknown": "cannot be looked at here"}[c.Now]
+		parts = append(parts, fmt.Sprintf("%s: declared input, sha256:%s taken before the run started; %s", LineSafe(c.Path), short(c.SHA256), now))
 	}
 	return strings.Join(parts, "; ")
 }
 
+// Paths renders a list of changed files for one line: the first few, then a count.
 func Paths(paths []string, known bool, max int) string {
 	if !known {
 		return "which files changed is not known"
 	}
 	if len(paths) == 0 {
-		return "no file differs"
+		return "Git lists no changed path"
 	}
 	if len(paths) <= max {
 		return strings.Join(paths, ", ")

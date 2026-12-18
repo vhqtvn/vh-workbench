@@ -94,33 +94,69 @@ func TestACriterionIsKeptAsWritten(t *testing.T) {
 	}
 }
 
-// In an evaluation a run had read canary.log (digest recorded); the file was
-// later removed from the tree. Work show said only "changed since:
+// In an evaluation a run had declared canary.log (digest recorded); the
+// file was later removed from the tree. Work show said only "changed since:
 // canary.log", and a participant concluded the run had read other bytes than
-// the attached copy, a claim the next participant repeated. The run's own
-// record says what it read; the view now says so next to the changed file.
-func TestAChangedInputSaysWhatTheRunRead(t *testing.T) {
+// the attached copy, a claim the next participant repeated. 66c397e added
+// the digest but said "the run read" it, and "different now" for any path
+// still there; neither is known: --input hashes the file before the command
+// starts (the command may never read it), and Git lists a path whose bytes
+// did not change (committed as it was), while a file may be unreadable.
+// The line now says what was declared and only what is seen at the path.
+func TestAChangedInputSaysWhatWasDeclared(t *testing.T) {
 	e := newEnv(t)
 	dir := e.project("p", "objective")
 	write(t, filepath.Join(dir, "log.txt"), "a\nb\n")
-	e.ok(dir, "run", "--input", "log.txt", "--", "wc", "-l", "log.txt") // X2
-	sum := sha256.Sum256([]byte("a\nb\n"))
-	want := "log.txt: the run read sha256:" + hex.EncodeToString(sum[:])[:10]
+	write(t, filepath.Join(dir, "unread.txt"), "u\n")
+	write(t, filepath.Join(dir, "kept.txt"), "k\n")
+	e.ok(dir, "run", "--input", "log.txt", "--", "wc", "-l", "log.txt") // X2: reads it
+	e.ok(dir, "run", "--input", "unread.txt", "--", "true")             // X3: never reads it
+	e.ok(dir, "run", "--input", "kept.txt", "--", "cat", "kept.txt")    // X4
+	digest := func(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:])[:10] }
 
-	if err := os.Remove(filepath.Join(dir, "log.txt")); err != nil {
-		t.Fatal(err)
+	os.Remove(filepath.Join(dir, "log.txt"))
+	os.Remove(filepath.Join(dir, "unread.txt"))
+	git(t, dir, "add", "kept.txt") // committed with the same bytes: Git lists it
+	git(t, dir, "commit", "-q", "-m", "keep")
+	out := e.ok(dir, "work", "show")
+	mustContain(t, out,
+		"log.txt: declared input, sha256:"+digest("a\nb\n")+" taken before the run started; not found here now",
+		"unread.txt: declared input, sha256:"+digest("u\n")+" taken before the run started; not found here now",
+		"kept.txt: declared input, sha256:"+digest("k\n")+" taken before the run started; still here, current bytes not compared")
+	for _, bad := range []string{"the run read", "different now", "deleted now"} {
+		if strings.Contains(out, bad) {
+			t.Fatalf("work show says %q:\n%s", bad, out)
+		}
 	}
-	mustContain(t, e.ok(dir, "work", "show"), "changed since: log.txt", want, "(recorded); deleted now")
-	if at(e.js(dir, "work", "show"), "executions", 0, "changed_inputs", 0, "gone") != true {
-		t.Fatal("json does not say the input is gone")
+	v := e.js(dir, "work", "show")
+	if at(v, "executions", 0, "changed_inputs", 0, "now") != "not_found" || at(v, "executions", 0, "changed_inputs", 0, "gone") != true ||
+		at(v, "executions", 2, "changed_inputs", 0, "now") != "present" || at(v, "executions", 2, "changed_inputs", 0, "gone") != false {
+		t.Fatalf("json: %v", at(v, "executions"))
 	}
 
-	write(t, filepath.Join(dir, "log.txt"), "c\n")
-	mustContain(t, e.ok(dir, "work", "show"), want, "(recorded); different now")
+	// A path that cannot be looked at is not called different.
+	write(t, filepath.Join(dir, "sub", "s.txt"), "s\n")
+	e.ok(dir, "run", "--input", "sub/s.txt", "--", "true") // X5
+	write(t, filepath.Join(dir, "other.txt"), "x\n")       // the source changes
+	os.Chmod(filepath.Join(dir, "sub"), 0)
+	defer os.Chmod(filepath.Join(dir, "sub"), 0o755)
+	if _, err := os.Lstat(filepath.Join(dir, "sub", "s.txt")); err != nil {
+		mustContain(t, e.ok(dir, "work", "show"), "sub/s.txt: declared input, sha256:"+digest("s\n")+" taken before the run started; cannot be looked at here")
+	}
+	os.Chmod(filepath.Join(dir, "sub"), 0o755)
 
-	// A changed file the run did not record reading gets no such line.
-	write(t, filepath.Join(dir, "other.txt"), "x\n")
-	if out := e.ok(dir, "work", "show"); strings.Contains(out, "other.txt: the run read") {
-		t.Fatalf("a file the run did not read is described as read:\n%s", out)
+	// A run made in another worktree is matched by its place in the
+	// repository; what is said about the path is about this workspace.
+	wt := filepath.Join(e.base, "p-wt")
+	git(t, dir, "worktree", "add", "-q", "-b", "w", wt, "main")
+	e.ok(wt, "open")
+	e.ok(wt, "work", "focus", "W1")
+	write(t, filepath.Join(wt, "wt.txt"), "w\n")
+	e.ok(wt, "run", "--input", "wt.txt", "--", "cat", "wt.txt") // X6, in the worktree
+	write(t, filepath.Join(dir, "wt.txt"), "different here\n")
+	mustContain(t, e.ok(dir, "work", "show"), "wt.txt: declared input, sha256:"+digest("w\n")+" taken before the run started; still here, current bytes not compared")
+	// A file the run did not declare gets no such line.
+	if strings.Contains(e.ok(dir, "work", "show"), "other.txt: declared input") {
+		t.Fatal("a file the run did not declare is described as declared")
 	}
 }

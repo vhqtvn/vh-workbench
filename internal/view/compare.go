@@ -64,7 +64,7 @@ type Item struct {
 	Text string `json:"text"`
 }
 
-// CompareRuns compares two runs. changed lists the files that differ
+// CompareRuns compares two runs. changed lists the paths Git lists as changed
 // between their sources (known false: could not be determined). budget
 // bounds the bytes of output diff shown.
 //
@@ -112,9 +112,9 @@ func CompareRuns(a, b RunSide, changed []string, changedKnown bool, budget int) 
 		}
 		put("source", "same", sourceDesc(sa), sourceDesc(sb), note)
 	default:
-		note := "files that differ: unknown"
+		note := "paths Git lists as changed: unknown"
 		if changedKnown {
-			note = "files that differ: " + Paths(changed, true, 20)
+			note = "paths Git lists as changed: " + Paths(changed, true, 20)
 		}
 		if sa.Root != sb.Root {
 			note += fmt.Sprintf("; run in different checkouts (%s, %s)", sa.Root, sb.Root)
@@ -386,7 +386,7 @@ func InputLabel(in store.Input) string {
 		if in.Omitted > 0 {
 			n = fmt.Sprintf("%d", in.Omitted)
 		}
-		d += fmt.Sprintf(", PARTIAL: %s bytes %s wrote were not kept and never reached this command; it read vhwb's marker line in their place", n, in.FromRun)
+		d += fmt.Sprintf(", PARTIAL: %s bytes %s wrote were not kept and were never given to this command; its stdin had vhwb's marker line in their place", n, in.FromRun)
 	}
 	return d
 }

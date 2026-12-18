@@ -348,7 +348,7 @@ Run these from the workspace. First identify yourself, so that what you record i
 - `+"`vhwb add observation|hypothesis|proposal|candidate --for %[1]s \"<text>\"`"+` — record something as you go. Say under what conditions you observed it.
 - `+"`vhwb report %[1]s --status done|partial|blocked|failed -m \"<text>\"`"+` — deliver your result (for a long one, pipe it: `+"`--file -`"+`; avoid writing a report file into the workspace). State what you did, what you verified and how, and what remains uncertain. To correct a report, deliver another: both are kept.
 
-Evidence is tied to the exact source it ran on, including uncommitted and untracked files. `+"`vhwb check %[1]s`"+` lists the files that differ from the handoff source; if files you did not touch are changing, someone else is working in the tree — record that as an observation instead of re-running until it looks clean.
+Evidence is tied to the exact source it ran on, including uncommitted and untracked files. `+"`vhwb check %[1]s`"+` lists the paths Git reports as changed since the handoff source; if files you did not touch are changing, someone else is working in the tree — record that as an observation instead of re-running until it looks clean.
 
 Looking for a capability, an earlier run or a document? `+"`vhwb find \"<what you want>\"`"+` (add `+"`--work --for %[1]s`"+` to search the recorded work you may see); `+"`vhwb help <command>`"+` for details.
 

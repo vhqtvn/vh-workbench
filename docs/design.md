@@ -219,7 +219,7 @@ descriptions, then by more structure, before anything model-based.
 
 `compare X Y` lists, aspect by aspect, what is the same, what differs and
 what was never recorded (environment, tool versions, files read without
-`--input`): command, directory, inputs, source with the files that differ,
+`--input`): command, directory, inputs, source with the paths Git lists as changed,
 criterion, objective, participant, exit status, and the output lines that
 differ, bounded. It draws no conclusion: two differences next to each other
 are not a cause and its effect, and an exit status is not the objective

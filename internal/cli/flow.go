@@ -242,7 +242,7 @@ func cmdCheck(c *ctx, args []string) error {
 		}
 		fmt.Fprintln(w)
 		if !a.Source.SameSource(r.SourceNow) {
-			fmt.Fprintf(w, "files that differ from the handoff source (yours and anyone else's): %s\n", view.Paths(r.Changed, r.ChangedKnown, 20))
+			fmt.Fprintf(w, "paths Git lists as changed since the handoff source (yours and anyone else's): %s\n", view.Paths(r.Changed, r.ChangedKnown, 20))
 		}
 		if r.BranchMoved {
 			fmt.Fprintf(w, "branch %s has moved since handoff; the assignment still means commit %s.\n", a.Source.Branch, a.Source.Head)
