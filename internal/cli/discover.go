@@ -242,6 +242,12 @@ func workItems(s *workspace.Session, private, independent bool, actor string) ([
 		if err != nil {
 			return nil, err
 		}
+		// Withheld per work item, as in work show; --for an independent
+		// assignment withholds everywhere it searches.
+		ind := independent
+		if !private && !ind {
+			_, ind = independentOn(s, actor, w.ID)
+		}
 		open := "vhwb work show " + w.ID
 		if aid := mine[w.ID]; aid != "" {
 			// A participant reads their assignment first: its package is
@@ -258,7 +264,7 @@ func workItems(s *workspace.Session, private, independent bool, actor string) ([
 		if private {
 			addE(o.Notes, "private note")
 		}
-		if !independent {
+		if !ind {
 			addE(o.Hypotheses, "hypothesis")
 			addE(o.Proposals, "proposal")
 			for _, r := range o.Results {
@@ -351,7 +357,9 @@ func independentFor(s *workspace.Session, actor, forA string) (bool, string, err
 	}
 	for _, a := range as {
 		if a.Participant == actor && a.Status == "open" && handoff.Independent(a.Purpose) {
-			return true, a.ID, nil
+			if _, ok := independentOn(s, actor, a.WorkID); ok { // not yet reported
+				return true, a.ID, nil
+			}
 		}
 	}
 	return false, "", nil
@@ -391,7 +399,7 @@ func cmdFind(c *ctx, args []string) error {
 				searcher = a.Participant
 			}
 		}
-		wi, err := workItems(s, private, ind, searcher)
+		wi, err := workItems(s, private, ind && *forA != "", searcher)
 		if err != nil {
 			return err
 		}
@@ -407,7 +415,7 @@ func cmdFind(c *ctx, args []string) error {
 		}
 		scope += ", and the work recorded in " + s.Project.Name + " as " + who + " may see it"
 		if ind {
-			scope += fmt.Sprintf(" (independent participant of %s: earlier reports, hypotheses and proposals are not searched)", aid)
+			scope += fmt.Sprintf(" (independent participant of %s: earlier reports, hypotheses and proposals on its work are not searched)", aid)
 		}
 	}
 	hits := discover.Search(items, q, *n)
@@ -673,7 +681,7 @@ func cmdGuide(c *ctx, args []string) error {
 		st.Workspace, st.Project = s.Workspace.Path, s.Project.Name
 		st.Actor = c.actor(s, "")
 		st.ActorSet = c.as != "" || strings.TrimSpace(os.Getenv("VHWB_ACTOR")) != ""
-		lines, err := workLines(s, false)
+		lines, err := workLines(s, false, st.Actor)
 		if err != nil {
 			return err
 		}

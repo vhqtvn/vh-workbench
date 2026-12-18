@@ -491,7 +491,7 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		workID, d.Kind = res.WorkID, res.Kind
 		state, _ := view.OpenResource(sess, res)
 		if where := view.ResourceElsewhere(sess.Snapshot(), res); where != "" {
-			add("attached in", where+" (another checkout: the same path here is a different file)")
+			add("attached in", where+" (another checkout: the file at that path here may differ)")
 		}
 		add("reference", res.Ref)
 		add("label", res.Label)

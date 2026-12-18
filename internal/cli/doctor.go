@@ -158,13 +158,15 @@ func doctorProject(c *ctx, reg *registry.Registry, p registry.Project, add func(
 		}
 		as, _ := s.Store.Assignments(w.ID)
 		for _, a := range as {
-			if a.PackageSHA == "" {
-				continue
-			}
-			if err := s.Artifacts.Check(a.PackageSHA); errors.Is(err, artifact.ErrCorrupt) {
-				corrupt = append(corrupt, a.ID)
-			} else if err != nil {
-				missing++
+			for _, sha := range []string{a.PackageSHA, a.PatchSHA} {
+				if sha == "" {
+					continue
+				}
+				if err := s.Artifacts.Check(sha); errors.Is(err, artifact.ErrCorrupt) {
+					corrupt = append(corrupt, a.ID)
+				} else if err != nil {
+					missing++
+				}
 			}
 		}
 	}

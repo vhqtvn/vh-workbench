@@ -115,7 +115,11 @@ func runSide(c *ctx, s *workspace.Session, id string) (view.RunSide, error) {
 	}
 	es, _ := s.Store.Entries(e.WorkID)
 	owner := c.actor(s, "") == s.Config.Owner
+	mine, ind := independentOn(s, c.actor(s, ""), e.WorkID)
 	for _, x := range es {
+		if ind && (x.Kind == "hypothesis" || x.Kind == "proposal") && x.AssignmentID != mine.ID {
+			continue // withheld from an independent participant, as in work show
+		}
 		if x.ReID == e.ID && (!x.Private || owner) {
 			side.Judgments = append(side.Judgments, x)
 		}

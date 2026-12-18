@@ -211,8 +211,15 @@ func ResourceState(s *workspace.Session, r store.Resource) string {
 		}
 		return "stored"
 	}
-	st, _ := OpenResource(s, r)
-	return st
+	// A list hashes the file as a stream; only opening it reads it whole.
+	sha, _, err := artifact.HashFile(ResourcePath(s, r))
+	switch {
+	case err != nil:
+		return "missing"
+	case sha != r.SHA256:
+		return "changed"
+	}
+	return "ok"
 }
 
 // OpenResource reads a reference once and judges those same bytes:

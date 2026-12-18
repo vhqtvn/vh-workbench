@@ -206,6 +206,11 @@ func cmdRun(c *ctx, args []string) error {
 		if src.OutputSize > maxCapture {
 			fmt.Fprintf(c.errw, "vhwb: note: %s's output was truncated when captured; the command reads only the kept part\n", src.ID)
 		}
+		if src.Private && sharedRun(s, src) == "" && !e.Private {
+			// Its output would otherwise reach participants through this run.
+			e.Private = true
+			fmt.Fprintf(c.errw, "vhwb: %s is your private try, so this run is private too (share both to hand them over)\n", src.ID)
+		}
 		stdin = bytes.NewReader(b)
 		e.Inputs = append(e.Inputs, store.Input{Path: storedInput(src.ID), SHA256: src.OutputSHA, Size: int64(len(b))})
 	}
@@ -531,6 +536,11 @@ func showItem(c *ctx, args []string) error {
 		if err != nil {
 			return err
 		}
+		// Another participant's package carries the earlier conclusions
+		// this one is not to start from.
+		if mine, ok := independentOn(s, c.actor(s, ""), a.WorkID); ok && a.ID != mine.ID {
+			return withheldErr(id, mine)
+		}
 		sha, what := a.PackageSHA, "context package"
 		if *patch {
 			sha, what = a.PatchSHA, "uncommitted-changes patch"
@@ -599,6 +609,7 @@ func showItem(c *ctx, args []string) error {
 		v := map[string]any{"execution": e, "outcome": e.Outcome(), "output": pv.text, "output_shown": pv.shown, "output_complete": pv.complete, "output_truncated_when_captured": truncated, "assignment_objective_rev": arev, "attribution": attr}
 		if outErr != nil {
 			v["output_error"] = outErr.Error()
+			v["output_complete"], v["output_shown"] = false, ""
 		}
 		if e.Private {
 			v["private_try"] = sharedRun(s, e) == ""
@@ -659,7 +670,11 @@ func showItem(c *ctx, args []string) error {
 		return c.emit(map[string]any{"resource": r, "state": state, "attached_in": elsewhere}, func(w io.Writer) {
 			fmt.Fprintf(w, "%s  %s %s  [%s]  %s\n  added by %s at %s, source then %s\n  sha256 %s (%d bytes)\n", r.ID, r.Kind, r.Ref, state, r.Label, r.AddedBy, r.CreatedAt, r.Source.Short(), r.SHA256, r.Size)
 			if elsewhere != "" {
-				fmt.Fprintf(w, "  attached in %s, another checkout: the same relative path here is a different file\n", elsewhere)
+				if state == "ok" {
+					fmt.Fprintf(w, "  attached in %s, another checkout; the file at that path here holds the same bytes\n", elsewhere)
+				} else {
+					fmt.Fprintf(w, "  attached in %s, another checkout; the file at that path here may be a different file\n", elsewhere)
+				}
 			}
 			switch state {
 			case "missing":

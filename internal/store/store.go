@@ -291,10 +291,32 @@ type Recorded struct {
 	At   string `json:"at"`
 }
 
-// RecordedHeads lists, newest first, the commits that records made from
-// the checkout at root since a time were made at: assignments, runs,
-// reports and material. At most limit distinct commits.
+// RecordedHeads lists the commits that records made from the checkout at
+// root since a time were made at (assignments, runs, reports, material):
+// up to limit distinct ones, half the oldest and half the newest, so that
+// a run of new records cannot push the first ones out of the sample.
 func (s *Store) RecordedHeads(root, since string, limit int) ([]Recorded, error) {
+	old, err := s.recordedHeads(root, since, limit/2, "ASC")
+	if err != nil {
+		return nil, err
+	}
+	recent, err := s.recordedHeads(root, since, limit, "DESC")
+	if err != nil {
+		return nil, err
+	}
+	out, seen := []Recorded{}, map[string]bool{}
+	for _, l := range [][]Recorded{old, recent} {
+		for _, r := range l {
+			if !seen[r.Head] && len(out) < limit {
+				seen[r.Head] = true
+				out = append(out, r)
+			}
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) recordedHeads(root, since string, limit int, order string) ([]Recorded, error) {
 	rows, err := s.q.Query(`
 SELECT id, head, at FROM (
   SELECT id, json_extract(source,'$.head') AS head, json_extract(source,'$.root') AS root, created_at AS at FROM assignment
@@ -302,7 +324,7 @@ SELECT id, head, at FROM (
   UNION ALL SELECT id, json_extract(source,'$.head'), json_extract(source,'$.root'), created_at FROM result
   UNION ALL SELECT id, json_extract(source,'$.head'), json_extract(source,'$.root'), created_at FROM resource
 ) WHERE root = ? AND at >= ? AND head IS NOT NULL AND head != ''
-ORDER BY at DESC`, root, since)
+ORDER BY at `+order, root, since)
 	if err != nil {
 		return nil, err
 	}

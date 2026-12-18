@@ -70,7 +70,7 @@ func workList(c *ctx, args []string) error {
 	if err != nil {
 		return err
 	}
-	lines, err := workLines(s, *all)
+	lines, err := workLines(s, *all, c.actor(s, ""))
 	if err != nil {
 		return err
 	}
@@ -210,6 +210,11 @@ func addEntry(c *ctx, name, kind string, args []string) error {
 		return err
 	}
 	e.Author = c.actor(s, fallback)
+	if isID(e.ReID, "X") && kind != "note" {
+		if x, err := s.Store.Execution(e.ReID); err == nil && x.Private && sharedRun(s, x) == "" {
+			return fmt.Errorf("%s is your private try; a %s about it would show it to participants. Keep your reading as `vhwb note --re %s`, or share it first (vhwb share %s)", x.ID, kind, x.ID, x.ID)
+		}
+	}
 	switch kind {
 	case "note", "correction", "decision", "outcome", "retraction":
 		if e.Author != s.Config.Owner {

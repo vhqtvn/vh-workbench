@@ -157,7 +157,7 @@ type workLine struct {
 	Focus     bool     `json:"focus"`
 }
 
-func workLines(s *workspace.Session, all bool) ([]workLine, error) {
+func workLines(s *workspace.Session, all bool, actor string) ([]workLine, error) {
 	works, err := s.Store.Works(all)
 	if err != nil {
 		return nil, err
@@ -167,6 +167,9 @@ func workLines(s *workspace.Session, all bool) ([]workLine, error) {
 		o, err := view.Build(s, w.ID, false)
 		if err != nil {
 			return nil, err
+		}
+		if a, ok := independentOn(s, actor, w.ID); ok {
+			o.WithholdInterpretations(a.ID)
 		}
 		l := workLine{Work: w, Rev: o.Intent.Rev, Objective: o.Intent.Text, Attention: o.Attention, Open: []string{}, Focus: w.ID == s.Workspace.Focus}
 		if l.Attention == nil {
@@ -184,7 +187,7 @@ func workLines(s *workspace.Session, all bool) ([]workLine, error) {
 
 func status(c *ctx, s *workspace.Session) error {
 	snap := s.Snapshot()
-	lines, err := workLines(s, false)
+	lines, err := workLines(s, false, c.actor(s, ""))
 	if err != nil {
 		return err
 	}

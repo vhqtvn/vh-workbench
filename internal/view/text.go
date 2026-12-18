@@ -91,7 +91,11 @@ func Text(o *Overview) string {
 			if e.Criterion != "" {
 				line += "  meant to check: " + clip(e.Criterion, 60)
 			}
-			earlier = append(earlier, line+fmt.Sprintf("  (%s, was %s)\n        changed since: %s", e.Attribution, e.Source.Short(), Paths(e.ChangedSince, e.ChangedKnown, 4)))
+			line += fmt.Sprintf("  (%s, was %s)\n        changed since: %s", e.Attribution, e.Source.Short(), Paths(e.ChangedSince, e.ChangedKnown, 4))
+			if e.Earlier {
+				line += fmt.Sprintf("\n        made under an EARLIER objective (now r%d)", cur)
+			}
+			earlier = append(earlier, line+runNotes(e))
 			continue
 		}
 		src := "source unchanged since"
@@ -209,7 +213,11 @@ func Text(o *Overview) string {
 			}
 			fmt.Fprintf(&b, " %s%s  %-8s %-10s %s  %s\n", mark(r.ID), r.ID, r.Kind, state, clip(r.Ref, 200), clip(r.Label, 200))
 			if r.AttachedIn != "" {
-				fmt.Fprintf(&b, "        attached in another checkout (%s); here the same path is a different file\n", clip(r.AttachedIn, 200))
+				same := "here the file at that path holds the same bytes"
+				if r.State != "ok" {
+					same = "the file at that path here may be a different file"
+				}
+				fmt.Fprintf(&b, "        attached in another checkout (%s); %s\n", clip(r.AttachedIn, 200), same)
 			}
 		}
 	}

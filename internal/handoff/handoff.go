@@ -201,6 +201,7 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 		b.WriteString(fixed)
 		m := Manifest{Budget: opt.Budget, Mandatory: mandatory, Included: []string{}, Omitted: []string{}, Retrieve: show}
 		limit := opt.Budget - reserve
+		uncut := 0 // sections that are never cut (no retrieval hint) count as mandatory
 		for _, s := range secs {
 			head := "## " + s.title + "\n\n"
 			// The newest items matter most; they are kept first and shown
@@ -233,9 +234,13 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 			}
 			if body.Len() > 0 {
 				b.WriteString(head + body.String() + "\n")
+				if s.hint == "" {
+					uncut += len(head) + body.Len() + 1
+				}
 			}
 		}
-		m.Optional = b.Len() - mandatory
+		m.Mandatory = mandatory + uncut
+		m.Optional = b.Len() - m.Mandatory
 		body := b.String()
 		// The manifest states the final size, its own lines included; the
 		// numbers settle after a pass or two (only their digits can move).
