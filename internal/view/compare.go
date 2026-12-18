@@ -35,7 +35,7 @@ type RunSide struct {
 	Output      []byte // nil unless verified
 	OutputState string // verified | corrupt | missing | none (not finished)
 	Judgments   []store.Entry
-	Rejudged    []store.Execution // later runs, on any work item, that read this run's output
+	Rejudged    []store.Reader // later runs, on any work item, given this run's output (or that may have been)
 }
 
 // Comparison is the result: aspects in a fixed order, then the output.
@@ -163,7 +163,11 @@ func CompareRuns(a, b RunSide, changed []string, changedKnown bool, budget int) 
 			items = append(items, Item{e.ID, fmt.Sprintf("%s by %s: %s", e.Kind, e.Author, clip(e.Body, 160))})
 		}
 		for _, x := range s.Rejudged {
-			items = append(items, Item{x.ID, fmt.Sprintf("re-read its output on %s: `%s` → %s; checks: %s", x.WorkID, ClipLine(QuoteArgv(x.Argv), 80), x.Outcome(), LineSafe(orNone(x.Criterion)))})
+			how := "was given its output as stdin"
+			if x.Candidate {
+				how = "may have been given its output (older record: label and digest only; may be a file of that name)"
+			}
+			items = append(items, Item{x.ID, fmt.Sprintf("%s on %s: `%s` → %s; checks: %s", how, x.WorkID, ClipLine(QuoteArgv(x.Argv), 80), x.Outcome(), LineSafe(orNone(x.Criterion)))})
 		}
 		c.Judgments[s.Exec.ID] = append([]Item{}, items...)
 	}
@@ -380,7 +384,14 @@ func InputLabel(in store.Input) string {
 	if in.FromRun == "" {
 		return fmt.Sprintf("%s sha256:%s", OneLine(in.Path), short(in.SHA256))
 	}
-	d := fmt.Sprintf("%s stored output sha256:%s (%d bytes)", in.FromRun, short(in.SHA256), in.Size)
+	if in.Recognised {
+		d := fmt.Sprintf("%s sha256:%s (%d bytes): an older record; label and digest match %s's stored output, but it may also be a file of that name", OneLine(in.Path), short(in.SHA256), in.Size, in.FromRun)
+		if in.Partial {
+			d += fmt.Sprintf("; if it was that output, %s's output had been truncated when captured and only the kept part was given", in.FromRun)
+		}
+		return d
+	}
+	d := fmt.Sprintf("%s stored output given as stdin, sha256:%s (%d bytes)", in.FromRun, short(in.SHA256), in.Size)
 	if in.Partial {
 		n := "an unknown number of"
 		if in.Omitted > 0 {

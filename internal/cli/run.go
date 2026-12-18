@@ -294,14 +294,14 @@ func cmdRun(c *ctx, args []string) error {
 		if err != nil {
 			return fmt.Errorf("input %s: %w (nothing was run)", in, err)
 		}
-		e.Inputs = append(e.Inputs, store.Input{Path: relTo(s.Workspace.Path, p), SHA256: sha, Size: size})
+		e.Inputs = append(e.Inputs, store.Input{Path: relTo(s.Workspace.Path, p), SHA256: sha, Size: size, Kind: "file"})
 	}
 	var stdin io.Reader = c.stdin
 	if src.ID != "" {
 		if src.State != "finished" || src.OutputSHA == "" {
 			return fmt.Errorf("%s has no stored output (%s); nothing was run", src.ID, src.Outcome())
 		}
-		in := store.Input{Path: src.ID + " stored output", FromRun: src.ID, SHA256: src.OutputSHA}
+		in := store.Input{Path: src.ID + " stored output", FromRun: src.ID, SHA256: src.OutputSHA, Kind: "stdin"}
 		if src.Truncated() {
 			omitted := "an unknown number of"
 			if _, whole, known := src.Whole(); known {
@@ -726,7 +726,11 @@ func showItem(c *ctx, args []string) error {
 		readers := c.readersOf(s, e)
 		readBy := []map[string]string{}
 		for _, x := range readers {
-			readBy = append(readBy, map[string]string{"id": x.ID, "work_id": x.WorkID, "criterion": x.Criterion, "outcome": x.Outcome()})
+			match := "stdin_from"
+			if x.Candidate {
+				match = "label_and_digest"
+			}
+			readBy = append(readBy, map[string]string{"id": x.ID, "work_id": x.WorkID, "criterion": x.Criterion, "outcome": x.Outcome(), "match": match})
 		}
 		v := map[string]any{"execution": e, "outcome": e.Outcome(), "output": pv.text, "output_shown": pv.shown, "output_complete": pv.complete, "output_truncated_when_captured": truncated, "assignment_objective_rev": arev, "attribution": attr, "read_by": readBy}
 		if outErr != nil {
@@ -748,7 +752,11 @@ func showItem(c *ctx, args []string) error {
 				fmt.Fprintf(w, "  input     %s\n", view.InputLabel(in))
 			}
 			for _, x := range readers {
-				fmt.Fprintf(w, "  read by   %s on %s: %s; checks: %s\n", x.ID, x.WorkID, x.Outcome(), view.ClipLine(orDash(x.Criterion), 120))
+				if x.Candidate {
+					fmt.Fprintf(w, "  maybe to  %s on %s: %s; checks: %s (an older record: its input bears this run's label and output digest, so it may also be a file of that name)\n", x.ID, x.WorkID, x.Outcome(), view.ClipLine(orDash(x.Criterion), 120))
+					continue
+				}
+				fmt.Fprintf(w, "  given to  %s on %s as stdin: %s; checks: %s\n", x.ID, x.WorkID, x.Outcome(), view.ClipLine(orDash(x.Criterion), 120))
 			}
 			switch {
 			case outErr != nil:

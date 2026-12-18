@@ -219,7 +219,7 @@ func TestAJudgementOfStoredOutputGoesWhereItWasMeant(t *testing.T) {
 		t.Fatal("X5 not on W4")
 	}
 	// Returning to X2 shows it, wherever it was recorded.
-	mustContain(t, e.ok(dir, "compare", "X2", "X3"), "X5  re-read its output on W4")
+	mustContain(t, e.ok(dir, "compare", "X2", "X3"), "X5  was given its output as stdin on W4")
 	mustContain(t, e.ok(dir, "show", "X2"), "X5 on W4")
 
 	// Recording on the closed work is said before it runs and reopens nothing.
@@ -296,7 +296,11 @@ func TestAFileNamedLikeStoredOutputIsNotAJudgement(t *testing.T) {
 }
 
 // A run recorded by 729e8ff named the stored output it read by a label
-// only. It is still recognised, by that label together with the digest.
+// only. It is still found, by that label together with the digest, but as
+// what it is: a candidate. A file bearing the label with the same bytes was
+// recorded the same way, so the record cannot say which it was (it was
+// listed as certainly read until a review of 66c397e; see
+// TestAFileWithTheSameBytesAsStoredOutputIsNotItsReader).
 func TestALegacyJudgementIsStillListed(t *testing.T) {
 	e := newEnv(t)
 	dir := e.project("p", "o")
@@ -313,8 +317,11 @@ func TestALegacyJudgementIsStillListed(t *testing.T) {
 		t.Fatal(err)
 	}
 	db.Close()
-	mustContain(t, e.ok(dir, "show", "X2"), "read by   X3 on W1")
-	mustContain(t, e.ok(dir, "compare", "X2", "X2"), "X3  re-read its output on W1")
+	mustContain(t, e.ok(dir, "show", "X2"), "maybe to  X3 on W1", "may also be a file of that name")
+	if str(e.js(dir, "show", "X2"), "read_by", 0, "match") != "label_and_digest" {
+		t.Fatal("a legacy reader is not marked as matched by label and digest")
+	}
+	mustContain(t, e.ok(dir, "compare", "X2", "X2"), "X3  may have been given its output (older record")
 	// The same output read by an old and a new run is the same input.
 	e.ok(dir, "run", "--stdin-from", "X2", "--", "cat") // X4
 	if st := aspect(t, e, dir, "X3", "X4", "inputs"); st != "same" {

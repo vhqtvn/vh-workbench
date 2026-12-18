@@ -144,13 +144,13 @@ func runSide(c *ctx, s *workspace.Session, id string) (view.RunSide, error) {
 	return side, nil
 }
 
-// readersOf lists the runs, on any work item, that read e's stored output
-// and that the caller may see.
-func (c *ctx) readersOf(s *workspace.Session, e store.Execution) []store.Execution {
+// readersOf lists the runs, on any work item, that were given e's stored
+// output (or, for older records, may have been) and that the caller may see.
+func (c *ctx) readersOf(s *workspace.Session, e store.Execution) []store.Reader {
 	xs, _ := s.Store.ExecutionsReading(e)
-	var out []store.Execution
+	var out []store.Reader
 	for _, x := range xs {
-		if c.mayRead(s, x) == nil {
+		if c.mayRead(s, x.Execution) == nil {
 			out = append(out, x)
 		}
 	}

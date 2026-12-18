@@ -2,6 +2,8 @@ package cli
 
 import (
 	"database/sql"
+	"encoding/json"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -54,4 +56,81 @@ func TestThePackageSaysWhoRecordedTheObjective(t *testing.T) {
 	}
 	db.Close()
 	mustContain(t, e.ok(dir, "handoff", "W3", "--to", "agent:f"), "## Objective (revision r2 — no author was recorded, quoted as recorded)")
+}
+
+// X2 printed "a". A file at the root named "X2 (stored output)" held the
+// same two bytes; X3 only declared it with --input and ran `true`. Nothing
+// gave X3 the output of X2, yet show X2 said "read by X3", show X3 named
+// X2's stored output as its input, and compare said X3 "re-read its
+// output": a label and a digest that match by coincidence of content were
+// taken for the source. Where an input came from is known when it is
+// recorded; it is now recorded, and a match afterwards is only a candidate.
+func TestAFileWithTheSameBytesAsStoredOutputIsNotItsReader(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	e.ok(dir, "run", "--", "echo", "a") // X2
+	write(t, filepath.Join(dir, "X2 (stored output)"), "a\n")
+	e.ok(dir, "run", "--input", "X2 (stored output)", "--", "true") // X3
+	e.ok(dir, "run", "--stdin-from", "X2", "--", "cat")             // X4
+
+	x2 := e.ok(dir, "show", "X2")
+	mustContain(t, x2, "given to  X4 on W1 as stdin")
+	if strings.Contains(x2, "X3") {
+		t.Fatalf("show X2 lists the run that only declared a file:\n%s", x2)
+	}
+	if b, _ := json.Marshal(e.js(dir, "show", "X2")["read_by"]); strings.Contains(string(b), "X3") || !strings.Contains(string(b), `"match":"stdin_from"`) {
+		t.Fatalf("read_by: %s", b)
+	}
+	in3 := at(e.js(dir, "show", "X3"), "execution", "inputs", 0)
+	if str(in3, "kind") != "file" || str(in3, "from_run") != "" {
+		t.Fatalf("X3's input: %v", in3)
+	}
+	mustContain(t, e.ok(dir, "show", "X3"), "input     X2 (stored output) sha256:")
+	if in4 := at(e.js(dir, "show", "X4"), "execution", "inputs", 0); str(in4, "kind") != "stdin" || str(in4, "from_run") != "X2" {
+		t.Fatalf("X4's input: %v", in4)
+	}
+	cmp := e.ok(dir, "compare", "X2", "X2")
+	mustContain(t, cmp, "X4  was given its output as stdin")
+	if strings.Contains(cmp, "X3") {
+		t.Fatalf("compare lists X3 as a judgement of X2:\n%s", cmp)
+	}
+	// compare X3 X4: different kinds of input, same bytes.
+	if st := aspect(t, e, dir, "X3", "X4", "inputs"); st != "different" {
+		t.Fatalf("a file and a stored output compare as %s", st)
+	}
+	mustContain(t, e.ok(dir, "handoff", "--to", "agent:a"), "input X2 (stored output) sha256:", "input X2 stored output given as stdin")
+
+	// An older record of the same shape stays findable, as a candidate,
+	// on any work item; a private one stays hidden from participants.
+	_, path := projectStore(t, e, dir)
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sha := str(e.js(dir, "show", "X2"), "execution", "output_sha")
+	e.ok(dir, "work", "create", "other")        // W6
+	e.ok(dir, "run", "W6", "--", "true")        // X7
+	e.ok(dir, "run", "--private", "--", "true") // X8 (owner's try on W6, the focus)
+	legacy := `[{"path":"X2 (stored output)","sha256":"` + sha + `","size":2}]`
+	for _, id := range []string{"X3", "X7", "X8"} {
+		if _, err := db.Exec(`UPDATE execution SET inputs=? WHERE id=?`, legacy, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	db.Close()
+	x2 = e.ok(dir, "show", "X2")
+	mustContain(t, x2, "maybe to  X3 on W1", "maybe to  X7 on W6", "maybe to  X8 on W6", "given to  X4 on W1 as stdin")
+	mustContain(t, e.ok(dir, "show", "X7"), "an older record; label and digest match X2's stored output, but it may also be a file of that name")
+	t.Setenv("VHWB_ACTOR", "agent:b")
+	if out := e.ok(dir, "show", "X2"); strings.Contains(out, "X8") {
+		t.Fatalf("a private try is listed to a participant:\n%s", out)
+	}
+	t.Setenv("VHWB_ACTOR", "")
+	// Another file of a different content under the label is not a candidate.
+	e.ok(dir, "run", "W1", "--", "echo", "b") // X9
+	write(t, filepath.Join(dir, "X9 (stored output)"), "not b\n")
+	e.ok(dir, "run", "W1", "--input", "X9 (stored output)", "--", "true") // X10
+	if strings.Contains(e.ok(dir, "show", "X9"), "X10") {
+		t.Fatal("a file with other bytes is listed")
+	}
 }

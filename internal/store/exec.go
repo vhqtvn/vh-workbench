@@ -22,22 +22,36 @@ type Input struct {
 	// only its kept part; Omitted bytes of what the run wrote never reached it.
 	Partial bool  `json:"partial,omitempty"`
 	Omitted int64 `json:"omitted,omitempty"` // 0 on a partial input: not known
+	// Kind says where the input came from, as known when it was recorded:
+	// "file" (given with --input) or "stdin" (FromRun's stored output given
+	// as the command's stdin). Empty on records written before vhwb kept it.
+	Kind string `json:"kind,omitempty"`
 	// Recognised: FromRun (and Partial) were not recorded but derived when
-	// read, from the label and digest a run recorded before FromRun existed.
+	// read, from a label and digest an older record carries. It makes the
+	// input a candidate only: a file bearing that label with the same bytes
+	// would be recorded the same way.
 	Recognised bool `json:"recognised,omitempty"`
 }
 
 // legacyStoredInput is the label runs recorded before FromRun existed.
 func legacyStoredInput(id string) string { return id + " (stored output)" }
 
-// Reads reports whether this input is the stored output of run src. Records
-// from before FromRun are recognised by their label and by the digest of
-// src's output: a file that merely bears the label has other content.
+// Reads reports whether this input is certainly src's stored output: it was
+// recorded as given from src (--stdin-from), not matched afterwards.
 func (in Input) Reads(src Execution) bool {
-	if in.FromRun != "" {
+	return in.FromRun == src.ID && !in.Recognised
+}
+
+// MayRead reports whether this input is src's stored output or not known to
+// be anything else: a record that did not say where its input came from,
+// bearing src's legacy label and exactly src's output digest. That is either
+// src's output given as stdin by an older vhwb, or a file named after it with
+// the same bytes; the record cannot tell which.
+func (in Input) MayRead(src Execution) bool {
+	if in.Recognised {
 		return in.FromRun == src.ID
 	}
-	return in.Path == legacyStoredInput(src.ID) && src.OutputSHA != "" && in.SHA256 == src.OutputSHA
+	return in.FromRun == "" && in.Kind == "" && in.Path == legacyStoredInput(src.ID) && src.OutputSHA != "" && in.SHA256 == src.OutputSHA
 }
 
 // CaptureLimit bounds the output kept for one run: its first and last
@@ -198,11 +212,11 @@ func (s *Store) execution(id string) (Execution, error) {
 func (s *Store) recognise(e *Execution) {
 	for i, in := range e.Inputs {
 		id, ok := strings.CutSuffix(in.Path, " (stored output)")
-		if in.FromRun != "" || !ok || !isRunID(id) {
+		if in.FromRun != "" || in.Kind != "" || !ok || !isRunID(id) {
 			continue
 		}
 		src, err := s.execution(id)
-		if err != nil || !in.Reads(src) {
+		if err != nil || !in.MayRead(src) {
 			continue
 		}
 		e.Inputs[i].FromRun, e.Inputs[i].Recognised, e.Inputs[i].Partial = id, true, src.Truncated()
@@ -225,18 +239,25 @@ func (s *Store) Executions(workID string) ([]Execution, error) {
 	return s.executions(`WHERE work_id=?`, workID)
 }
 
-// ExecutionsReading returns the runs, on any work item, that read the
-// stored output of src.
-func (s *Store) ExecutionsReading(src Execution) ([]Execution, error) {
+// Reader is a run that was given src's stored output. Candidate: only an
+// older record's label and digest say so (see Input.MayRead).
+type Reader struct {
+	Execution
+	Candidate bool
+}
+
+// ExecutionsReading returns the runs, on any work item, that were given the
+// stored output of src, and the older records that may have been.
+func (s *Store) ExecutionsReading(src Execution) ([]Reader, error) {
 	all, err := s.executions(`WHERE inputs != '[]'`)
 	if err != nil {
 		return nil, err
 	}
-	var out []Execution
+	var out []Reader
 	for _, x := range all {
 		for _, in := range x.Inputs {
-			if in.Reads(src) {
-				out = append(out, x)
+			if in.Reads(src) || in.MayRead(src) {
+				out = append(out, Reader{x, !in.Reads(src)})
 				break
 			}
 		}

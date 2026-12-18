@@ -566,7 +566,7 @@ func changedInputs(e store.Execution, ws, root string, changed []string) []Chang
 	var out []ChangedInput
 	for _, p := range changed {
 		for _, in := range e.Inputs {
-			if in.FromRun != "" || in.SHA256 == "" || filepath.Join(rel, in.Path) != filepath.Clean(p) {
+			if (in.FromRun != "" && !in.Recognised) || in.SHA256 == "" || filepath.Join(rel, in.Path) != filepath.Clean(p) {
 				continue
 			}
 			c := ChangedInput{Path: p, SHA256: in.SHA256, Now: "present"}

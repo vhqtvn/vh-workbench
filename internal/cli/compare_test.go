@@ -53,7 +53,7 @@ func TestCompareTwoRunsByID(t *testing.T) {
 		t.Fatalf("re-judging run does not name what it read: %v", at(x4, "execution", "inputs"))
 	}
 	e.ok(dir, "add", "observation", "--re", "X3", "#91 is the last page: the trial judged it as 'at the end'")
-	mustContain(t, e.ok(dir, "compare", "X2", "X3"), "recorded about X3:", "X4  re-read its output", "N5  observation by owner")
+	mustContain(t, e.ok(dir, "compare", "X2", "X3"), "recorded about X3:", "X4  was given its output as stdin", "N5  observation by owner")
 
 	// Same run twice: everything the same, no diff.
 	mustContain(t, e.ok(dir, "compare", "X2", "X2"), "same      output")

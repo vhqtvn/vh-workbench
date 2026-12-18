@@ -246,9 +246,12 @@ closed it is refused until a destination is named, and naming the closed
 one records there without reopening it. Every command that records (run,
 note, add, attach, handoff, revise) refuses a closed work item it would
 pick implicitly (focus, `VHWB_WORK`) and says how to name it or reopen it. The input is recorded by run id, not by
-a label, and X lists every run that read it, on any work item; runs
-recorded before that field are recognised by their label together with X's
-output digest. When X's
+a label, with where it came from (`kind`: a file given with `--input`, or a
+run's output given as stdin), and X lists every run it was given to, on any
+work item. Runs recorded before that are listed as candidates only, matched
+by their label together with X's output digest: a file named like the label
+with the same bytes was recorded the same way, and the record cannot say
+which it was. When X's
 output was truncated at capture, the judging command would read a part as
 the whole, so it is refused unless `--partial` is given, and the new run
 records the input as partial, with the number of bytes it never saw. A run made
