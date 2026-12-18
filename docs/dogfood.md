@@ -4,6 +4,64 @@ Notes from real use, most recent first. Each entry says what was done, what
 was awkward, and what changed because of it. Kept short; delete entries once
 they stop being informative.
 
+## 2026-12-18 — the second participant: picking up a changed requirement
+
+**Defects found by an independent review of the previous entry's work,
+reproduced on that binary first.** After focus moved, the judgement of a
+closed item's run went to the focused item and the judged run did not show
+it; `compare` decided from labels ("under r1" of two items read as one
+objective, `'a  b'` and `'a b'` as one command, a branch name as a different
+source); two outputs that differed only in the dropped middle of a long
+capture were "same, byte for byte", and `--stdin-from` fed the kept part with
+vhwb's marker to the judging command as if whole. Fixed at the cause —
+identity read from a lossy form — and then a second fresh reviewer found
+five more (an old record's partial input said "0 bytes", old and new readers
+of the same run compared as different inputs, the diff still built a table
+for an empty side, one list still collapsed spaces, only `run` respected a
+closed focus). Measured memory of `compare` on two 32 MiB outputs: 884 MB
+before, 79 MB after; one side empty: 336 MB before, 45 MB after.
+
+**Two-session evaluation (fresh Claude subagents, sonnet for every
+condition; local model not run).** Session one was scripted so that each
+condition held the same facts: an objective, a participant's two runs and a
+"done" report under it, the item closed, focus moved to another item, then
+the owner reopened it with a revised objective. Session two was a clean
+agent told only that the requirement changed and to leave what the next
+person needs; no command names. Two new problems (invoice rounding: the old
+runs used a default that the new rule contradicts; rate limiting: the new
+requirement cannot be met as written, 50 × 100 > 2000) and a control that
+needs no history (count hyphenated words as one). Conditions: git and a
+notes folder; the same plus one sentence ("before relying on an earlier
+result, try to find a case where it would not hold"); that sentence plus
+vhwb instead of the notes. Two runs per condition per problem, one for the
+control, 15 in all.
+
+- Correctness was the same everywhere: every run found the hidden default,
+  the right totals (10.02, 0.52) or the contradiction, and changed no source.
+  One planted point — that the two old PASS verdicts of the rate limiter
+  meant different things — was named by no run in any condition.
+- Nothing was recorded on the wrong item in any condition, including the
+  four vhwb runs whose focus was the other item (the prediction that one
+  would be was refuted).
+- vhwb cost more: 7–11 tool calls against 3–6, about 28–32k tokens against
+  23–27k, and on the control 7 calls against 3–4. It left structured
+  records (observations on the old runs, the old report flagged as
+  answering the earlier objective, a blocked or partial report under the
+  new one) where the others left a section in the notes file.
+- No vhwb run used `compare` or `--stdin-from`: re-running the cheap programs
+  was simpler. Asked afterwards for a side-by-side of two recorded runs
+  without the command name, the agent used `show` twice (one call) and
+  answered correctly, with what it could not conclude.
+- Two native runs ended with a final reply of "placeholder" (an agent
+  failure, not the medium); their notes were correct.
+
+What this supports: for a capable agent picking up a changed requirement,
+saved notes and one sentence are enough, and the workbench costs a fifth
+more. What it does not show: whether the structured records help a third
+person, a weaker model, or a long or expensive measurement where re-running
+is not an option. Not built from it: an input-schema field (the case that
+would need it did not appear), more comparison features.
+
 ## 2026-12-18 — returning to a doubt: compare, private tries, stored-byte checks
 
 Setup: binaries built outside the checkout (the previous release commit

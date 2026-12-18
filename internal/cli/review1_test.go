@@ -11,7 +11,7 @@ import (
 )
 
 // The tests in this file reproduce counterexamples from an independent
-// review of 729e8ff (Supervisor REVIEW-1). Each failed on that commit.
+// review of 729e8ff. Each failed on that commit.
 
 // aspect returns the status compare gives one aspect, checking that the
 // text and the JSON say the same thing.
