@@ -383,6 +383,9 @@ func executions(o *view.Overview, tails, ind bool, opt Options) []item {
 			fmt.Fprintf(&b, "; input %s sha256:%s", view.Clip(in.Path, 200), short(in.SHA256))
 		}
 		fmt.Fprintf(&b, "; output: `vhwb show %s`\n", e.ID)
+		if e.Earlier {
+			fmt.Fprintf(&b, "  made under an EARLIER objective than the one above: check what it measured before relying on it\n")
+		}
 		if e.SharedBy != "" {
 			fmt.Fprintf(&b, "  shared by the owner (%s) from their own tries\n", e.SharedBy)
 		}

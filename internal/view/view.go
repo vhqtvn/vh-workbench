@@ -61,6 +61,10 @@ type ExecView struct {
 	AssignmentRev int `json:"assignment_objective_rev,omitempty"`
 	// Attribution is the one-line reading of the two revisions.
 	Attribution string `json:"attribution"`
+	// Earlier: made under (or for an assignment issued under) an objective
+	// revision that is no longer current. Whether it still bears on the
+	// current one is a judgment; this only says the objective moved.
+	Earlier bool `json:"earlier_objective"`
 	// SharedBy: the share entry that made an owner's private try visible.
 	SharedBy string `json:"shared_by,omitempty"`
 	// About: entries recorded with --re this run that this view may show —
@@ -474,6 +478,11 @@ func Derive(s *workspace.Session, f *Facts, src gitx.Snapshot, private bool) *Ov
 		}
 		ev := ExecView{Execution: e, Outcome: e.Outcome(), SourceCurrent: e.Source.SameSource(o.Source), AssignmentRev: o.assignRev[e.AssignmentID], SharedBy: shared[e.ID], About: about[e.ID]}
 		ev.Attribution = o.Attribution(e.IntentRev, e.AssignmentID)
+		bears := e.IntentRev
+		if r := o.assignRev[e.AssignmentID]; r != 0 {
+			bears = r
+		}
+		ev.Earlier = bears < cur
 		ev.SourceTracked = e.Source.Git && o.Source.Git
 		if !ev.SourceCurrent && ev.SourceTracked {
 			ev.ChangedSince, ev.ChangedKnown = gitx.Changed(s.Workspace.Path, e.Source, o.Source)

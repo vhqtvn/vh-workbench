@@ -105,6 +105,9 @@ func Text(o *Overview) string {
 			line += fmt.Sprintf("\n        meant to check: %s", clip(e.Criterion, 200))
 		}
 		line += fmt.Sprintf("\n        %s, by %s, %s; %s", e.Attribution, e.Actor, when(e.RequestedAt), src)
+		if e.Earlier {
+			line += fmt.Sprintf("\n        made under an EARLIER objective (now r%d): whether it still applies is a judgment — vhwb add observation --re %s", cur, e.ID)
+		}
 		line += runNotes(e)
 		if e.State == "finished" {
 			est = append(est, line)
