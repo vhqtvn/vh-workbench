@@ -272,11 +272,11 @@ func workItems(s *workspace.Session, private, independent bool, actor string) ([
 			}
 		}
 		for _, x := range o.Executions {
-			items = append(items, discover.Item{Kind: "work", ID: x.ID, Title: fmt.Sprintf("run %s: `%s` → %s", x.ID, view.Clip(strings.Join(x.Argv, " "), 60), x.Outcome), Open: "vhwb show " + x.ID,
+			items = append(items, discover.Item{Kind: "work", ID: x.ID, Title: fmt.Sprintf("run %s: `%s` → %s", x.ID, view.ClipLine(view.QuoteArgv(x.Argv), 60), x.Outcome), Open: "vhwb show " + x.ID,
 				Name: "run execution", Text: strings.Join(x.Argv, " ") + "\n" + x.Criterion})
 		}
 		for _, x := range o.Tries { // only in the owner's view
-			items = append(items, discover.Item{Kind: "work", ID: x.ID, Title: fmt.Sprintf("private try %s: `%s` → %s", x.ID, view.Clip(strings.Join(x.Argv, " "), 60), x.Outcome), Open: "vhwb show " + x.ID,
+			items = append(items, discover.Item{Kind: "work", ID: x.ID, Title: fmt.Sprintf("private try %s: `%s` → %s", x.ID, view.ClipLine(view.QuoteArgv(x.Argv), 60), x.Outcome), Open: "vhwb show " + x.ID,
 				Name: "private try run", Text: strings.Join(x.Argv, " ") + "\n" + x.Criterion})
 		}
 		for _, r := range o.Resources {

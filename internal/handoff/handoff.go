@@ -380,12 +380,12 @@ func executions(o *view.Overview, tails, ind bool, opt Options) []item {
 		if !e.SourceTracked {
 			src = "source not tracked"
 		}
-		fmt.Fprintf(&b, "- %s: `%s` → %s (%s; %s)", e.ID, view.Clip(strings.Join(e.Argv, " "), 300), e.Outcome, src, e.Attribution)
+		fmt.Fprintf(&b, "- %s: `%s` → %s (%s; %s)", e.ID, view.ClipLine(view.QuoteArgv(e.Argv), 300), e.Outcome, src, e.Attribution)
 		if e.Criterion != "" {
 			fmt.Fprintf(&b, "; meant to check: %s", view.Clip(e.Criterion, 300))
 		}
 		for _, in := range e.Inputs {
-			fmt.Fprintf(&b, "; input %s sha256:%s", view.Clip(in.Path, 200), short(in.SHA256))
+			fmt.Fprintf(&b, "; input %s", view.Clip(view.InputLabel(in), 300))
 		}
 		fmt.Fprintf(&b, "; output: `vhwb show %s`\n", e.ID)
 		if e.Earlier {

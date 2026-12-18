@@ -13,10 +13,6 @@ import (
 	"github.com/vhqtvn/vh-workbench/internal/workspace"
 )
 
-// storedInput is how a run that read another run's stored output names that
-// input: `run --stdin-from X9` records it as "X9 (stored output)".
-func storedInput(id string) string { return id + " (stored output)" }
-
 func cmdCompare(c *ctx, args []string) error {
 	fs := c.flags("compare")
 	budget := fs.Int("budget", 4000, "bytes of differing output lines to show; 0 for all")
@@ -50,9 +46,9 @@ func cmdCompare(c *ctx, args []string) error {
 			mark := map[string]string{"same": "same     ", "different": "DIFFERENT", "unknown": "unknown  "}[as.Status]
 			fmt.Fprintf(w, "\n%s %s\n", mark, as.Name)
 			if as.Status == "same" {
-				fmt.Fprintf(w, "    both: %s\n", view.Clip(as.A, 300))
+				fmt.Fprintf(w, "    both: %s\n", view.ClipLine(as.A, 300))
 			} else {
-				fmt.Fprintf(w, "    %s: %s\n    %s: %s\n", cmp.A, view.Clip(as.A, 300), cmp.B, view.Clip(as.B, 300))
+				fmt.Fprintf(w, "    %s: %s\n    %s: %s\n", cmp.A, view.ClipLine(as.A, 300), cmp.B, view.ClipLine(as.B, 300))
 			}
 			if as.Note != "" {
 				fmt.Fprintf(w, "    (%s)\n", as.Note)
@@ -80,7 +76,9 @@ func cmdCompare(c *ctx, args []string) error {
 		for _, l := range cmp.Limits {
 			fmt.Fprintf(w, "%s\n", l)
 		}
-		fmt.Fprintf(w, "To judge stored output under another criterion without re-running: vhwb run --stdin-from %s --checks \"...\" -- <command reading stdin>\n", cmp.A)
+		for _, l := range rejudgeHint(c, s, sides[0].Exec) {
+			fmt.Fprintln(w, l)
+		}
 	})
 }
 
@@ -100,7 +98,25 @@ func runSide(c *ctx, s *workspace.Session, id string) (view.RunSide, error) {
 	if err := c.mayRead(s, e); err != nil {
 		return view.RunSide{}, err
 	}
-	side := view.RunSide{Exec: e, Attribution: view.Attribution(e.IntentRev, e.AssignmentID, assignmentRev(s, e.AssignmentID)), OutputState: "none"}
+	side := view.RunSide{Exec: e, OutputState: "none"}
+	side.Work, _ = s.Store.Work(e.WorkID)
+	rev := e.IntentRev
+	if e.AssignmentID != "" {
+		if a, err := s.Store.Assignment(e.AssignmentID); err == nil {
+			side.Assignment = &a
+			rev = a.IntentRev // the objective the run was made to serve
+		}
+	}
+	if is, err := s.Store.Intents(e.WorkID); err == nil {
+		for _, in := range is {
+			if in.Rev == rev {
+				side.Objective = in
+			}
+			if in.Rev > side.CurrentRev {
+				side.CurrentRev = in.Rev
+			}
+		}
+	}
 	if e.State == "finished" && e.OutputSHA != "" {
 		b, err := s.Artifacts.Read(e.OutputSHA)
 		switch {
@@ -111,7 +127,6 @@ func runSide(c *ctx, s *workspace.Session, id string) (view.RunSide, error) {
 		default:
 			side.OutputState = "missing"
 		}
-		side.Truncated = e.OutputSize > maxCapture
 	}
 	es, _ := s.Store.Entries(e.WorkID)
 	owner := c.actor(s, "") == s.Config.Owner
@@ -124,15 +139,50 @@ func runSide(c *ctx, s *workspace.Session, id string) (view.RunSide, error) {
 			side.Judgments = append(side.Judgments, x)
 		}
 	}
-	xs, _ := s.Store.Executions(e.WorkID)
+	side.Rejudged = c.readersOf(s, e)
+	return side, nil
+}
+
+// readersOf lists the runs, on any work item, that read e's stored output
+// and that the caller may see.
+func (c *ctx) readersOf(s *workspace.Session, e store.Execution) []store.Execution {
+	xs, _ := s.Store.ExecutionsReading(e)
+	var out []store.Execution
 	for _, x := range xs {
-		for _, in := range x.Inputs {
-			if in.Path == storedInput(e.ID) && c.mayRead(s, x) == nil {
-				side.Rejudged = append(side.Rejudged, x)
-			}
+		if c.mayRead(s, x) == nil {
+			out = append(out, x)
 		}
 	}
-	return side, nil
+	return out
+}
+
+// rejudgeHint is the command to judge src's stored output under another
+// criterion, with its destination named so that it can be copied as is.
+// When src's work item is closed it says so and offers both destinations.
+func rejudgeHint(c *ctx, s *workspace.Session, src store.Execution) []string {
+	if src.State != "finished" || src.OutputSHA == "" {
+		return nil
+	}
+	cmd := func(w string) string {
+		p := ""
+		if src.Truncated() {
+			p = " --partial"
+		}
+		return fmt.Sprintf("vhwb run %s --stdin-from %s%s --checks \"...\" -- <command reading stdin>", w, src.ID, p)
+	}
+	head := "To judge " + src.ID + "'s stored output under another criterion without re-running it:"
+	if src.Truncated() {
+		head = "To judge the kept part of " + src.ID + "'s output (TRUNCATED: --partial records that the command did not read all of it):"
+	}
+	w, _ := s.Store.Work(src.WorkID)
+	if w.Status != "closed" {
+		return []string{head, "    " + cmd(src.WorkID)}
+	}
+	out := []string{head, fmt.Sprintf("    %s is on %s; %s is closed. Recorded on it anyway (it stays closed):", src.ID, src.WorkID, src.WorkID), "    " + cmd(src.WorkID)}
+	if here, _, err := c.workArg(s, nil); err == nil && here != src.WorkID {
+		out = append(out, "    or on "+here+", the work you are on:", "    "+cmd(here))
+	}
+	return out
 }
 
 // mayRead is the read rule for a run, applied by show, compare and

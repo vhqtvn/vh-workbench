@@ -472,11 +472,11 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		workID, d.Kind = e.WorkID, "execution — "+e.Outcome()
-		add("command", strings.Join(e.Argv, " "))
+		add("command", view.QuoteArgv(e.Argv))
 		add("cwd", e.Cwd)
 		add("checks", e.Criterion)
 		for _, in := range e.Inputs {
-			add("input", fmt.Sprintf("%s sha256:%s", in.Path, in.SHA256))
+			add("input", view.InputLabel(in))
 		}
 		add("by", e.Actor+", "+attribution(sess, e.IntentRev, e.AssignmentID))
 		add("source", e.Source.Short())

@@ -2,8 +2,11 @@ package cli
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"hash"
 	"io"
 	"os"
 	"os/exec"
@@ -50,6 +53,52 @@ func (c *ctx) target(s *workspace.Session, forA string, pos []string) (workID, a
 	return workID, "", "", rest, err
 }
 
+// runTarget decides where a run is recorded, and says so before it runs
+// when that is not plain.
+//
+// Named (W or --for A): there. Otherwise, a run judging the stored output of
+// src belongs to src's work item: that is what it is about, whatever the
+// focus is. A work item a run would be filed on implicitly must be open: a
+// closed one is never reopened, nor written to without being named.
+func (c *ctx) runTarget(s *workspace.Session, forA string, pos []string, src store.Execution) (workID, assignID, fallback string, err error) {
+	named := forA != "" || (len(pos) > 0 && isID(pos[0], "W"))
+	if named {
+		if workID, assignID, fallback, _, err = c.target(s, forA, pos); err != nil {
+			return
+		}
+		if src.ID != "" && src.WorkID != workID {
+			fmt.Fprintf(c.errw, "vhwb: %s is on %s; this run is recorded on %s, as you named it\n", src.ID, src.WorkID, workID)
+		}
+		if w, _ := s.Store.Work(workID); w.Status == "closed" {
+			fmt.Fprintf(c.errw, "vhwb: %s is closed; this run is recorded on it and %s stays closed\n", workID, workID)
+		}
+		return
+	}
+	here, _, hereErr := c.workArg(s, pos)
+	if src.ID == "" {
+		if hereErr != nil {
+			return "", "", "", hereErr
+		}
+		if w, _ := s.Store.Work(here); w.Status == "closed" {
+			return "", "", "", usageErr("%s is closed (it is your focus); nothing was run.\nRecord on it anyway: vhwb run %s -- ...   or choose open work: vhwb work focus W   (or vhwb work reopen %s)", here, here, here)
+		}
+		return here, "", "", nil
+	}
+	if w, _ := s.Store.Work(src.WorkID); w.Status == "closed" {
+		alt := ""
+		if hereErr == nil && here != src.WorkID {
+			if hw, _ := s.Store.Work(here); hw.Status != "closed" {
+				alt = fmt.Sprintf("\n  on %s, the work you are on:   vhwb run %s --stdin-from %s ...", here, here, src.ID)
+			}
+		}
+		return "", "", "", usageErr("%s is on %s, which is closed; nothing was run. Name where this judgement is recorded:\n  on %s (it stays closed):   vhwb run %s --stdin-from %s ...%s", src.ID, src.WorkID, src.WorkID, src.WorkID, src.ID, alt)
+	}
+	if hereErr == nil && here != src.WorkID {
+		fmt.Fprintf(c.errw, "vhwb: recorded on %s, the work of %s (you are on %s; to record it there: vhwb run %s --stdin-from %s ...)\n", src.WorkID, src.ID, here, here, src.ID)
+	}
+	return src.WorkID, "", "", nil
+}
+
 // relTo expresses p relative to the workspace when it is inside it.
 func relTo(root, p string) string {
 	if rel, err := filepath.Rel(root, p); err == nil && !strings.HasPrefix(rel, "..") {
@@ -68,13 +117,16 @@ func (c *ctx) abs(p string) string {
 	return filepath.Clean(p)
 }
 
-const maxCapture = 32 << 20
+const maxCapture = store.CaptureLimit
 
 // capWriter keeps the first and the last max/2 bytes of a stream and counts
 // what it dropped in between: a failure is usually reported at the end, so
-// the end is kept too.
+// the end is kept too. It hashes everything written, so that the whole
+// output stays identifiable when its middle is not kept.
 type capWriter struct {
 	mu      sync.Mutex
+	sum     hash.Hash // of every byte written, kept or not
+	written int64
 	w       io.Writer // receives the head as it comes
 	n, max  int64     // head bytes written; total bound
 	tail    []byte    // ring buffer for the last max/2 bytes
@@ -86,6 +138,11 @@ type capWriter struct {
 func (c *capWriter) Write(p []byte) (int, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if c.sum == nil {
+		c.sum = sha256.New()
+	}
+	c.sum.Write(p)
+	c.written += int64(len(p))
 	total := len(p)
 	head := c.max / 2
 	if room := head - c.n; room > 0 {
@@ -122,6 +179,16 @@ func (c *capWriter) Write(p []byte) (int, error) {
 	return total, nil
 }
 
+// stream returns the digest and length of everything written.
+func (c *capWriter) stream() (string, int64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.sum == nil {
+		c.sum = sha256.New()
+	}
+	return hex.EncodeToString(c.sum.Sum(nil)), c.written
+}
+
 // finish writes the kept tail after the head, with a marker for the gap.
 func (c *capWriter) finish() bool {
 	c.mu.Lock()
@@ -150,19 +217,36 @@ func cmdRun(c *ctx, args []string) error {
 	fs.Var(&inputs, "input", "a file this run is about; its hash is recorded (repeatable)")
 	quiet := fs.Bool("quiet", false, "do not echo the command's output")
 	private := fs.Bool("private", false, "owner only: a private try, kept like a private note (never handed off) until `vhwb share X`")
-	stdinFrom := fs.String("stdin-from", "", "feed the stored output of run X to the command (judge old output under a new criterion; nothing is re-run)")
+	stdinFrom := fs.String("stdin-from", "", "feed the stored output of run X to the command (judge old output under a new criterion; nothing is re-run). Recorded on X's work item unless you name one")
+	partial := fs.Bool("partial", false, "with --stdin-from: accept that X's output was truncated when captured; the command reads the kept part and the run records that")
 	pos, argv, err := c.parse(args)
 	if err != nil {
 		return err
 	}
 	if len(argv) == 0 {
-		return usageErr("usage: vhwb run [W] [--for A] [--checks TEXT] [--input PATH] [--stdin-from X] -- COMMAND [ARGS...]")
+		return usageErr("usage: vhwb run [W] [--for A] [--checks TEXT] [--input PATH] [--stdin-from X [--partial]] -- COMMAND [ARGS...]")
 	}
 	s, err := c.session()
 	if err != nil {
 		return err
 	}
-	workID, assignID, fallback, _, err := c.target(s, *forA, pos)
+	// Everything below is checked before anything runs: a refused run
+	// leaves no record and no side effect.
+	var src store.Execution
+	if *stdinFrom != "" {
+		if !isID(*stdinFrom, "X") {
+			return usageErr("--stdin-from takes a run id, e.g. X9")
+		}
+		if src, err = s.Store.Execution(store.NormID(*stdinFrom)); err != nil {
+			return err
+		}
+		if err := c.mayRead(s, src); err != nil {
+			return err
+		}
+	} else if *partial {
+		return usageErr("--partial goes with --stdin-from X: it accepts reading only the kept part of X's output")
+	}
+	workID, assignID, fallback, err := c.runTarget(s, *forA, pos, src)
 	if err != nil {
 		return err
 	}
@@ -175,7 +259,6 @@ func cmdRun(c *ctx, args []string) error {
 			return usageErr("--private and --for: a private try belongs to no assignment")
 		}
 	}
-	c.warnContinuity(s, e.Source)
 	for _, in := range inputs {
 		p := c.abs(in)
 		sha, size, err := artifact.HashFile(p)
@@ -185,26 +268,26 @@ func cmdRun(c *ctx, args []string) error {
 		e.Inputs = append(e.Inputs, store.Input{Path: relTo(s.Workspace.Path, p), SHA256: sha, Size: size})
 	}
 	var stdin io.Reader = c.stdin
-	if *stdinFrom != "" {
-		if !isID(*stdinFrom, "X") {
-			return usageErr("--stdin-from takes a run id, e.g. X9")
-		}
-		src, err := s.Store.Execution(store.NormID(*stdinFrom))
-		if err != nil {
-			return err
-		}
-		if err := c.mayRead(s, src); err != nil {
-			return err
-		}
+	if src.ID != "" {
 		if src.State != "finished" || src.OutputSHA == "" {
 			return fmt.Errorf("%s has no stored output (%s); nothing was run", src.ID, src.Outcome())
+		}
+		in := store.Input{Path: src.ID + " stored output", FromRun: src.ID, SHA256: src.OutputSHA}
+		if src.Truncated() {
+			_, whole, known := src.Whole()
+			omitted := "an unknown number of"
+			if known {
+				in.Omitted = whole - maxCapture
+				omitted = strconv.FormatInt(in.Omitted, 10)
+			}
+			if !*partial {
+				return fmt.Errorf("%s's output was truncated when captured: %s bytes of it were not kept, so a command reading it would judge a part as the whole; nothing was run.\nTo judge the kept part anyway (with vhwb's marker line where the middle was), add --partial: the new run records that its input was partial", src.ID, omitted)
+			}
+			in.Partial = true
 		}
 		b, err := s.Artifacts.Read(src.OutputSHA)
 		if err != nil {
 			return fmt.Errorf("%s: its stored output cannot be used: %w; nothing was run", src.ID, err)
-		}
-		if src.OutputSize > maxCapture {
-			fmt.Fprintf(c.errw, "vhwb: note: %s's output was truncated when captured; the command reads only the kept part\n", src.ID)
 		}
 		if src.Private && sharedRun(s, src) == "" && !e.Private {
 			// Its output would otherwise reach participants through this run.
@@ -212,8 +295,10 @@ func cmdRun(c *ctx, args []string) error {
 			fmt.Fprintf(c.errw, "vhwb: %s is your private try, so this run is private too (share both to hand them over)\n", src.ID)
 		}
 		stdin = bytes.NewReader(b)
-		e.Inputs = append(e.Inputs, store.Input{Path: storedInput(src.ID), SHA256: src.OutputSHA, Size: int64(len(b))})
+		in.Size = int64(len(b))
+		e.Inputs = append(e.Inputs, in)
 	}
+	c.warnContinuity(s, e.Source)
 	// Step 1: the request is durable before anything runs.
 	if e, err = s.Store.RequestExecution(e); err != nil {
 		return err
@@ -278,6 +363,7 @@ func cmdRun(c *ctx, args []string) error {
 			}
 		}
 	}
+	streamSHA, streamSize := capw.stream()
 	capw.finish()
 	tmp.Seek(0, io.SeekStart)
 	sha, size, err := s.Artifacts.Put(tmp)
@@ -286,7 +372,7 @@ func cmdRun(c *ctx, args []string) error {
 		return fmt.Errorf("the command exited %d but its output could not be stored: %w", exit, err)
 	}
 	// Step 3: the observed outcome.
-	if err := s.Store.FinishExecution(e.ID, exit, sha, size); err != nil {
+	if err := s.Store.FinishExecution(e.ID, exit, sha, size, streamSHA, streamSize); err != nil {
 		return fmt.Errorf("the command exited %d but that could not be recorded (%s stays 'started'): %w", exit, e.ID, err)
 	}
 	e, _ = s.Store.Execution(e.ID)
@@ -605,8 +691,13 @@ func showItem(c *ctx, args []string) error {
 		arev := assignmentRev(s, e.AssignmentID)
 		attr := view.Attribution(e.IntentRev, e.AssignmentID, arev)
 		pv := preview(out, displayLimit)
-		truncated := e.OutputSize > maxCapture
-		v := map[string]any{"execution": e, "outcome": e.Outcome(), "output": pv.text, "output_shown": pv.shown, "output_complete": pv.complete, "output_truncated_when_captured": truncated, "assignment_objective_rev": arev, "attribution": attr}
+		truncated := e.Truncated()
+		readers := c.readersOf(s, e)
+		var readBy []map[string]string
+		for _, x := range readers {
+			readBy = append(readBy, map[string]string{"id": x.ID, "work_id": x.WorkID, "criterion": x.Criterion, "outcome": x.Outcome()})
+		}
+		v := map[string]any{"execution": e, "outcome": e.Outcome(), "output": pv.text, "output_shown": pv.shown, "output_complete": pv.complete, "output_truncated_when_captured": truncated, "assignment_objective_rev": arev, "attribution": attr, "read_by": readBy}
 		if outErr != nil {
 			v["output_error"] = outErr.Error()
 			v["output_complete"], v["output_shown"] = false, ""
@@ -615,7 +706,7 @@ func showItem(c *ctx, args []string) error {
 			v["private_try"] = sharedRun(s, e) == ""
 		}
 		return c.emit(v, func(w io.Writer) {
-			fmt.Fprintf(w, "%s  %s\n  command   %s\n  cwd       %s\n  by        %s, %s\n  source    %s\n  requested %s  started %s  finished %s\n", e.ID, e.Outcome(), strings.Join(e.Argv, " "), e.Cwd, e.Actor, attr, e.Source.Short(), e.RequestedAt, orDash(e.StartedAt), orDash(e.FinishedAt))
+			fmt.Fprintf(w, "%s  %s\n  work      %s\n  command   %s\n  cwd       %s\n  by        %s, %s\n  source    %s\n  requested %s  started %s  finished %s\n", e.ID, e.Outcome(), e.WorkID, view.QuoteArgv(e.Argv), e.Cwd, e.Actor, attr, e.Source.Short(), e.RequestedAt, orDash(e.StartedAt), orDash(e.FinishedAt))
 			if e.Private && sharedRun(s, e) == "" {
 				fmt.Fprintf(w, "  private   your try: not handed to anyone (vhwb share %s)\n", e.ID)
 			}
@@ -623,7 +714,10 @@ func showItem(c *ctx, args []string) error {
 				fmt.Fprintf(w, "  checks    %s\n", e.Criterion)
 			}
 			for _, in := range e.Inputs {
-				fmt.Fprintf(w, "  input     %s sha256:%s (%d bytes)\n", in.Path, in.SHA256, in.Size)
+				fmt.Fprintf(w, "  input     %s\n", view.InputLabel(in))
+			}
+			for _, x := range readers {
+				fmt.Fprintf(w, "  read by   %s on %s: %s; checks: %s\n", x.ID, x.WorkID, x.Outcome(), view.Clip(orDash(x.Criterion), 120))
 			}
 			switch {
 			case outErr != nil:
@@ -632,6 +726,9 @@ func showItem(c *ctx, args []string) error {
 				kept := fmt.Sprintf("%d bytes kept, sha256 verified", len(out))
 				if truncated {
 					kept += "; TRUNCATED when captured: the middle was not kept (see the marker)"
+					if sha, n, ok := e.Whole(); ok {
+						kept += fmt.Sprintf("; the whole was %d bytes, sha256 %s", n, short(sha))
+					}
 				}
 				fmt.Fprintf(w, "\n--- output (%s) ---\n", kept)
 				if !pv.complete {

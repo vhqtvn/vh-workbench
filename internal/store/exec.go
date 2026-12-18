@@ -8,30 +8,61 @@ import (
 	"github.com/vhqtvn/vh-workbench/internal/gitx"
 )
 
-// Input identifies a file an execution was run against.
+// Input identifies what an execution was run against: a file given with
+// --input, or the stored output of an earlier run (--stdin-from).
 type Input struct {
 	Path   string `json:"path"`
 	SHA256 string `json:"sha256"`
 	Size   int64  `json:"size"`
+	// FromRun: the run whose stored output this is. Identity is this field,
+	// never Path, which is a label (a file may be named anything).
+	FromRun string `json:"from_run,omitempty"`
+	// Partial: that output was truncated when captured and the command read
+	// only its kept part; Omitted bytes of what the run wrote never reached it.
+	Partial bool  `json:"partial,omitempty"`
+	Omitted int64 `json:"omitted,omitempty"`
 }
+
+// legacyStoredInput is the label runs recorded before FromRun existed.
+func legacyStoredInput(id string) string { return id + " (stored output)" }
+
+// Reads reports whether this input is the stored output of run src. Records
+// from before FromRun are recognised by their label and by the digest of
+// src's output: a file that merely bears the label has other content.
+func (in Input) Reads(src Execution) bool {
+	if in.FromRun != "" {
+		return in.FromRun == src.ID
+	}
+	return in.Path == legacyStoredInput(src.ID) && src.OutputSHA != "" && in.SHA256 == src.OutputSHA
+}
+
+// CaptureLimit bounds the output kept for one run: its first and last
+// halves. Whether anything was dropped is derived from the kept size: a
+// capture that dropped bytes keeps both halves plus a marker, so more than
+// the limit; one that dropped nothing keeps at most the limit.
+const CaptureLimit = 32 << 20
 
 // Execution is one attempt to run a command, recorded in three separate
 // steps so that "asked", "began" and "finished with exit code N" are never
 // confused. Only the workbench process that ran the command writes these.
 type Execution struct {
-	ID           string        `json:"id"`
-	WorkID       string        `json:"work_id"`
-	AssignmentID string        `json:"assignment_id,omitempty"`
-	Argv         []string      `json:"argv"`
-	Cwd          string        `json:"cwd"`
-	Criterion    string        `json:"criterion,omitempty"`
-	Inputs       []Input       `json:"inputs,omitempty"`
-	State        string        `json:"state"` // requested | started | finished
-	ExitCode     *int          `json:"exit_code,omitempty"`
-	OutputSHA    string        `json:"output_sha,omitempty"`
-	OutputSize   int64         `json:"output_size,omitempty"`
-	Source       gitx.Snapshot `json:"source"`
-	Actor        string        `json:"actor"`
+	ID           string   `json:"id"`
+	WorkID       string   `json:"work_id"`
+	AssignmentID string   `json:"assignment_id,omitempty"`
+	Argv         []string `json:"argv"`
+	Cwd          string   `json:"cwd"`
+	Criterion    string   `json:"criterion,omitempty"`
+	Inputs       []Input  `json:"inputs,omitempty"`
+	State        string   `json:"state"` // requested | started | finished
+	ExitCode     *int     `json:"exit_code,omitempty"`
+	OutputSHA    string   `json:"output_sha,omitempty"`
+	OutputSize   int64    `json:"output_size,omitempty"`
+	// OutputStreamSHA/Size: digest and length of everything written while
+	// capturing, before anything was dropped. Empty on older records.
+	OutputStreamSHA  string        `json:"output_stream_sha,omitempty"`
+	OutputStreamSize int64         `json:"output_stream_size,omitempty"`
+	Source           gitx.Snapshot `json:"source"`
+	Actor            string        `json:"actor"`
 	// Private: an owner's try, kept like a private note until shared.
 	Private bool `json:"private,omitempty"`
 	// IntentRev is the objective current when the run was requested. For a
@@ -55,6 +86,24 @@ func (e Execution) Outcome() string {
 	default:
 		return "outcome unknown (requested, never confirmed started)"
 	}
+}
+
+// Truncated reports whether the kept output lacks part of what was written.
+func (e Execution) Truncated() bool { return e.OutputSize > CaptureLimit }
+
+// Whole returns the digest and size of the whole output when they are
+// known: recorded at capture, or, on older records, the kept output when
+// nothing was dropped.
+func (e Execution) Whole() (sha string, size int64, known bool) {
+	switch {
+	case e.State != "finished" || e.OutputSHA == "":
+		return "", 0, false
+	case e.OutputStreamSHA != "":
+		return e.OutputStreamSHA, e.OutputStreamSize, true
+	case !e.Truncated():
+		return e.OutputSHA, e.OutputSize, true
+	}
+	return "", 0, false
 }
 
 // RequestExecution records the intention to run a command, before running it.
@@ -95,18 +144,20 @@ func (s *Store) StartExecution(id string) error {
 	return err
 }
 
-func (s *Store) FinishExecution(id string, exit int, outputSHA string, outputSize int64) error {
-	_, err := s.db.Exec(`UPDATE execution SET state='finished', finished_at=?, exit_code=?, output_sha=?, output_size=? WHERE id=?`, s.now(), exit, outputSHA, outputSize, id)
+// FinishExecution records the outcome: the exit status, the kept output and
+// the digest and length of everything that was written.
+func (s *Store) FinishExecution(id string, exit int, outputSHA string, outputSize int64, streamSHA string, streamSize int64) error {
+	_, err := s.db.Exec(`UPDATE execution SET state='finished', finished_at=?, exit_code=?, output_sha=?, output_size=?, output_stream_sha=?, output_stream_size=? WHERE id=?`, s.now(), exit, outputSHA, outputSize, streamSHA, streamSize, id)
 	return err
 }
 
-const execCols = `id,work_id,COALESCE(assignment_id,''),argv,cwd,criterion,inputs,state,exit_code,output_sha,output_size,source,actor,intent_rev,requested_at,COALESCE(started_at,''),COALESCE(finished_at,''),private`
+const execCols = `id,work_id,COALESCE(assignment_id,''),argv,cwd,criterion,inputs,state,exit_code,output_sha,output_size,source,actor,intent_rev,requested_at,COALESCE(started_at,''),COALESCE(finished_at,''),private,COALESCE(output_stream_sha,''),COALESCE(output_stream_size,0)`
 
 func scanExec(r interface{ Scan(...any) error }) (Execution, error) {
 	var e Execution
 	var argv, inputs, src string
 	var exit sql.NullInt64
-	if err := r.Scan(&e.ID, &e.WorkID, &e.AssignmentID, &argv, &e.Cwd, &e.Criterion, &inputs, &e.State, &exit, &e.OutputSHA, &e.OutputSize, &src, &e.Actor, &e.IntentRev, &e.RequestedAt, &e.StartedAt, &e.FinishedAt, &e.Private); err != nil {
+	if err := r.Scan(&e.ID, &e.WorkID, &e.AssignmentID, &argv, &e.Cwd, &e.Criterion, &inputs, &e.State, &exit, &e.OutputSHA, &e.OutputSize, &src, &e.Actor, &e.IntentRev, &e.RequestedAt, &e.StartedAt, &e.FinishedAt, &e.Private, &e.OutputStreamSHA, &e.OutputStreamSize); err != nil {
 		return e, err
 	}
 	if exit.Valid {
@@ -130,7 +181,30 @@ func (s *Store) Execution(id string) (Execution, error) {
 }
 
 func (s *Store) Executions(workID string) ([]Execution, error) {
-	rows, err := s.q.Query(`SELECT `+execCols+` FROM execution WHERE work_id=? ORDER BY CAST(substr(id,2) AS INTEGER)`, workID)
+	return s.executions(`WHERE work_id=?`, workID)
+}
+
+// ExecutionsReading returns the runs, on any work item, that read the
+// stored output of src.
+func (s *Store) ExecutionsReading(src Execution) ([]Execution, error) {
+	all, err := s.executions(`WHERE inputs != '[]'`)
+	if err != nil {
+		return nil, err
+	}
+	var out []Execution
+	for _, x := range all {
+		for _, in := range x.Inputs {
+			if in.Reads(src) {
+				out = append(out, x)
+				break
+			}
+		}
+	}
+	return out, nil
+}
+
+func (s *Store) executions(where string, args ...any) ([]Execution, error) {
+	rows, err := s.q.Query(`SELECT `+execCols+` FROM execution `+where+` ORDER BY CAST(substr(id,2) AS INTEGER)`, args...)
 	if err != nil {
 		return nil, err
 	}

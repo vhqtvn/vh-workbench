@@ -501,7 +501,7 @@ func Derive(s *workspace.Session, f *Facts, src gitx.Snapshot, private bool) *Ov
 			}
 		}
 		if e.State != "finished" {
-			o.Attention = append(o.Attention, fmt.Sprintf("%s: `%s` — %s. It may or may not have taken effect; it was not retried", e.ID, clip(strings.Join(e.Argv, " "), 60), ev.Outcome))
+			o.Attention = append(o.Attention, fmt.Sprintf("%s: `%s` — %s. It may or may not have taken effect; it was not retried", e.ID, ClipLine(QuoteArgv(e.Argv), 60), ev.Outcome))
 		}
 		isNew(e.ID, e.RequestedAt)
 		if try {

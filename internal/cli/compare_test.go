@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,16 +35,21 @@ func TestCompareTwoRunsByID(t *testing.T) {
 
 	// Judge X3's stored output under the owner's criterion: a new run reads
 	// the stored bytes; X3 is not run again and nothing about it changes.
-	before := e.ok(dir, "show", "X3", "--json")
+	before, _ := json.Marshal(at(e.js(dir, "show", "X3"), "execution"))
 	_, _, code := e.run(dir, "run", "--stdin-from", "X3", "--checks", "a reader at #91 keeps reading #91", "--", "grep", "-q", "reading position kept")
 	if code != 1 {
 		t.Fatalf("re-judging run: exit %d, want grep's 1", code)
 	}
-	if after := e.ok(dir, "show", "X3", "--json"); after != before {
+	// The record of X3 is unchanged; what is derived about it now names X4.
+	x3 := e.js(dir, "show", "X3")
+	if after, _ := json.Marshal(at(x3, "execution")); string(after) != string(before) {
 		t.Fatalf("the judged run changed:\n%s\n%s", before, after)
 	}
+	if str(x3, "read_by", 0, "id") != "X4" {
+		t.Fatalf("X3 does not say X4 read it: %v", x3["read_by"])
+	}
 	x4 := e.js(dir, "show", "X4")
-	if str(x4, "execution", "inputs", 0, "path") != "X3 (stored output)" {
+	if str(x4, "execution", "inputs", 0, "from_run") != "X3" {
 		t.Fatalf("re-judging run does not name what it read: %v", at(x4, "execution", "inputs"))
 	}
 	e.ok(dir, "add", "observation", "--re", "X3", "#91 is the last page: the trial judged it as 'at the end'")

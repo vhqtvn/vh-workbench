@@ -87,7 +87,7 @@ func Text(o *Overview) string {
 	currentRuns := 0
 	for _, e := range o.Executions {
 		if e.State == "finished" && !e.SourceCurrent && e.SourceTracked {
-			line := fmt.Sprintf(" %s%s  %-7s `%s`", mark(e.ID), e.ID, e.Outcome, clip(strings.Join(e.Argv, " "), 50))
+			line := fmt.Sprintf(" %s%s  %-7s `%s`", mark(e.ID), e.ID, e.Outcome, ClipLine(QuoteArgv(e.Argv), 50))
 			if e.Criterion != "" {
 				line += "  meant to check: " + clip(e.Criterion, 60)
 			}
@@ -104,7 +104,7 @@ func Text(o *Overview) string {
 		} else if !e.SourceCurrent {
 			src = "SOURCE HAS CHANGED since (was " + e.Source.Short() + ")"
 		}
-		line := fmt.Sprintf(" %s%s  %-7s `%s`", mark(e.ID), e.ID, e.Outcome, clip(strings.Join(e.Argv, " "), 70))
+		line := fmt.Sprintf(" %s%s  %-7s `%s`", mark(e.ID), e.ID, e.Outcome, ClipLine(QuoteArgv(e.Argv), 70))
 		if e.Criterion != "" {
 			line += fmt.Sprintf("\n        meant to check: %s", clip(e.Criterion, 200))
 		}
@@ -224,7 +224,7 @@ func Text(o *Overview) string {
 	if len(o.Tries) > 0 {
 		sec("MY TRIES  (private runs: never put into a handoff; `vhwb share X` hands one over)")
 		for _, e := range o.Tries {
-			fmt.Fprintf(&b, " %s%s  %-7s `%s`  %s, %s\n", mark(e.ID), e.ID, e.Outcome, clip(strings.Join(e.Argv, " "), 70), e.Attribution, when(e.RequestedAt))
+			fmt.Fprintf(&b, " %s%s  %-7s `%s`  %s, %s\n", mark(e.ID), e.ID, e.Outcome, ClipLine(QuoteArgv(e.Argv), 70), e.Attribution, when(e.RequestedAt))
 			if e.Criterion != "" {
 				fmt.Fprintf(&b, "        meant to check: %s\n", clip(e.Criterion, 200))
 			}

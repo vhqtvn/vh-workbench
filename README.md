@@ -89,6 +89,10 @@ The binary describes itself; nothing here needs the source checkout:
 All commands accept `--json`, `-C DIR` and `--as ACTOR`.
 Exit status: 0 ok, 1 failure, 2 usage, 3 conflict (nothing written), 4 not a
 registered workspace; `vhwb run` exits with the command's own status.
+`vhwb check A --exit-code` exits 3 when there is something to act on: the
+objective changed, a correction was added, replaced or withdrawn, or (since
+the version after 311499a) the assignment itself was withdrawn, which used
+to exit 0.
 
 ## Agents
 

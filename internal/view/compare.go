@@ -1,9 +1,12 @@
 package view
 
 import (
+	"bytes"
 	"fmt"
+	"strconv"
 	"strings"
 
+	"github.com/vhqtvn/vh-workbench/internal/gitx"
 	"github.com/vhqtvn/vh-workbench/internal/store"
 )
 
@@ -22,15 +25,17 @@ type Aspect struct {
 	Note   string `json:"note,omitempty"`
 }
 
-// RunSide is what is known about one run's output, as read now.
+// RunSide is what is known about one run, as read now.
 type RunSide struct {
 	Exec        store.Execution
-	Attribution string
+	Work        store.Work
+	Objective   store.Intent // the revision the run bears on (its assignment's, if any)
+	CurrentRev  int          // of its work item, now
+	Assignment  *store.Assignment
 	Output      []byte // nil unless verified
 	OutputState string // verified | corrupt | missing | none (not finished)
-	Truncated   bool   // the run's output exceeded what was kept
 	Judgments   []store.Entry
-	Rejudged    []store.Execution // later runs that read this run's output
+	Rejudged    []store.Execution // later runs, on any work item, that read this run's output
 }
 
 // Comparison is the result: aspects in a fixed order, then the output.
@@ -42,6 +47,8 @@ type Comparison struct {
 	Different  []string `json:"different"`
 	Unknown    []string `json:"unknown"`
 	OutputDiff []string `json:"output_diff,omitempty"`
+	// OutputDiffOf says what the diff is of: "output" or "kept part".
+	OutputDiffOf string `json:"output_diff_of,omitempty"`
 	// DiffOmitted: differing lines not shown because of the budget.
 	DiffOmitted int               `json:"output_diff_omitted_lines,omitempty"`
 	NotRecorded []string          `json:"not_recorded"`
@@ -58,39 +65,50 @@ type Item struct {
 // CompareRuns compares two runs. changed lists the files that differ
 // between their sources (known false: could not be determined). budget
 // bounds the bytes of output diff shown.
+//
+// Every status is decided from the recorded values (argv as a list,
+// identifiers, digests), never from the text shown for them: labels may
+// collapse what differs ("under r1" of two work items) or split what is the
+// same (two branch names for one commit).
 func CompareRuns(a, b RunSide, changed []string, changedKnown bool, budget int) Comparison {
 	c := Comparison{A: a.Exec.ID, B: b.Exec.ID, Same: []string{}, Different: []string{}, Unknown: []string{}, Judgments: map[string][]Item{}}
-	add := func(name, va, vb, note string) {
-		st := "same"
-		if va != vb {
-			st = "different"
-		}
-		c.Aspects = append(c.Aspects, Aspect{name, st, va, vb, note})
+	put := func(name, status, va, vb, note string) {
+		c.Aspects = append(c.Aspects, Aspect{name, status, LineSafe(va), LineSafe(vb), note})
 	}
-	unknown := func(name, va, vb, note string) {
-		c.Aspects = append(c.Aspects, Aspect{name, "unknown", va, vb, note})
+	eq := func(same bool) string {
+		if same {
+			return "same"
+		}
+		return "different"
 	}
 	ea, eb := a.Exec, b.Exec
 
-	add("command", quoteArgv(ea.Argv), quoteArgv(eb.Argv), "the words given; what a default or the program itself does with them is not seen")
-	add("directory", ea.Cwd, eb.Cwd, "")
+	put("command", eq(equalStrings(ea.Argv, eb.Argv)), QuoteArgv(ea.Argv), QuoteArgv(eb.Argv), "each argument as given; what a default or the program itself does with them is not seen")
+	put("directory", eq(ea.Cwd == eb.Cwd), ea.Cwd, eb.Cwd, "")
 
-	ia, ib := inputs(ea), inputs(eb)
 	switch {
 	case len(ea.Inputs) == 0 && len(eb.Inputs) == 0:
-		unknown("inputs", "not recorded", "not recorded", "no --input was given: files the command read are not known")
+		put("inputs", "unknown", "not recorded", "not recorded", "no --input was given: files the command read are not known")
 	case len(ea.Inputs) == 0 || len(eb.Inputs) == 0:
-		unknown("inputs", ia, ib, "recorded for one run only")
+		put("inputs", "unknown", inputs(ea), inputs(eb), "recorded for one run only")
 	default:
-		add("inputs", ia, ib, "path and sha256 of each --input")
+		note := "the path (or run) and sha256 of each input"
+		if partial(ea) || partial(eb) {
+			note += "; a PARTIAL input lacks bytes its run wrote"
+		}
+		put("inputs", eq(equalInputs(ea.Inputs, eb.Inputs)), inputs(ea), inputs(eb), note)
 	}
 
 	sa, sb := ea.Source, eb.Source
 	switch {
 	case !sa.Git || !sb.Git:
-		unknown("source", sa.Short(), sb.Short(), "not in git: the source content is not known")
+		put("source", "unknown", sa.Short(), sb.Short(), "not in git: the source content is not known")
 	case sa.SameSource(sb):
-		add("source", sa.Short(), sb.Short(), "")
+		note := "same commit and the same uncommitted changes"
+		if sa.Root != sb.Root {
+			note += fmt.Sprintf("; run in different checkouts (%s, %s)", sa.Root, sb.Root)
+		}
+		put("source", "same", sourceDesc(sa), sourceDesc(sb), note)
 	default:
 		note := "files that differ: unknown"
 		if changedKnown {
@@ -99,28 +117,32 @@ func CompareRuns(a, b RunSide, changed []string, changedKnown bool, budget int) 
 		if sa.Root != sb.Root {
 			note += fmt.Sprintf("; run in different checkouts (%s, %s)", sa.Root, sb.Root)
 		}
-		c.Aspects = append(c.Aspects, Aspect{"source", "different", sa.Short(), sb.Short(), note})
+		put("source", "different", sourceDesc(sa), sourceDesc(sb), note)
+	}
+	if sa.Git && sb.Git {
+		put("branch", eq(sa.Branch == sb.Branch), orDetached(sa.Branch), orDetached(sb.Branch), "a label at the time of the run; what ran is the source above")
 	}
 
-	add("criterion", orNone(ea.Criterion), orNone(eb.Criterion), "what the person running it said a zero exit would show")
-	add("objective", a.Attribution, b.Attribution, "")
-	add("by", ea.Actor, eb.Actor, "")
-	add("outcome", ea.Outcome(), eb.Outcome(), "an exit status, not a verdict on the objective")
+	put("criterion", eq(ea.Criterion == eb.Criterion), orNone(ea.Criterion), orNone(eb.Criterion), "what the person running it said a zero exit would show")
 
-	oa, ob := outputDesc(a), outputDesc(b)
+	put("work", eq(ea.WorkID == eb.WorkID), workDesc(a), workDesc(b), "")
 	switch {
-	case a.OutputState != "verified" || b.OutputState != "verified":
-		unknown("output", oa, ob, "only verified output is compared")
-	case ea.OutputSHA == eb.OutputSHA:
-		add("output", oa, ob, "byte for byte")
+	case ea.WorkID == eb.WorkID:
+		put("objective", eq(a.Objective.Rev == b.Objective.Rev), objDesc(a), objDesc(b), "the revision each run bears on")
+	case a.Objective.Text == "" || b.Objective.Text == "":
+		put("objective", "unknown", objDesc(a), objDesc(b), "the objective of one run could not be read")
 	default:
-		note := ""
-		if a.Truncated || b.Truncated {
-			note = "only the kept part is compared"
+		note := "two work items; their objective texts are compared"
+		if a.Objective.Text == b.Objective.Text {
+			note = "two work items with the same objective text"
 		}
-		c.Aspects = append(c.Aspects, Aspect{"output", "different", oa, ob, note})
-		c.OutputDiff, c.DiffOmitted = lineDiff(string(a.Output), string(b.Output), ea.ID, eb.ID, budget)
+		put("objective", eq(a.Objective.Text == b.Objective.Text), objDesc(a), objDesc(b), note)
 	}
+	put("assignment", eq(ea.AssignmentID == eb.AssignmentID), assignDesc(a), assignDesc(b), "")
+	put("by", eq(ea.Actor == eb.Actor), ea.Actor, eb.Actor, "")
+	put("outcome", eq(sameOutcome(ea, eb)), ea.Outcome(), eb.Outcome(), "an exit status, not a verdict on the objective")
+
+	c.compareOutput(a, b, budget)
 
 	for _, as := range c.Aspects {
 		switch as.Status {
@@ -139,7 +161,7 @@ func CompareRuns(a, b RunSide, changed []string, changedKnown bool, budget int) 
 			items = append(items, Item{e.ID, fmt.Sprintf("%s by %s: %s", e.Kind, e.Author, clip(e.Body, 160))})
 		}
 		for _, x := range s.Rejudged {
-			items = append(items, Item{x.ID, fmt.Sprintf("re-read its output: `%s` → %s; checks: %s", clip(strings.Join(x.Argv, " "), 80), x.Outcome(), orNone(x.Criterion))})
+			items = append(items, Item{x.ID, fmt.Sprintf("re-read its output on %s: `%s` → %s; checks: %s", x.WorkID, clip(QuoteArgv(x.Argv), 80), x.Outcome(), orNone(x.Criterion))})
 		}
 		c.Judgments[s.Exec.ID] = append([]Item{}, items...)
 	}
@@ -151,23 +173,214 @@ func CompareRuns(a, b RunSide, changed []string, changedKnown bool, budget int) 
 	return c
 }
 
-func quoteArgv(argv []string) string {
+// compareOutput decides the output aspect from the whole output, and shows
+// the lines that differ in what was kept. When a run dropped part of its
+// output and no digest of the whole was recorded, the whole is unknown,
+// whatever the kept parts look like.
+func (c *Comparison) compareOutput(a, b RunSide, budget int) {
+	ea, eb := a.Exec, b.Exec
+	oa, ob := outputDesc(a), outputDesc(b)
+	if a.OutputState != "verified" || b.OutputState != "verified" {
+		c.Aspects = append(c.Aspects, Aspect{"output", "unknown", oa, ob, "only verified output is compared"})
+		return
+	}
+	keptSame := ea.OutputSHA == eb.OutputSHA
+	wa, na, ka := ea.Whole()
+	wb, nb, kb := eb.Whole()
+	var st, note string
+	switch {
+	case !ka || !kb:
+		st = "unknown"
+		var who []string
+		for _, e := range []store.Execution{ea, eb} {
+			if _, _, k := e.Whole(); !k {
+				who = append(who, e.ID)
+			}
+		}
+		note = strings.Join(who, " and ") + ": truncated when captured, before vhwb recorded a digest of the whole output; the part not kept is unknown"
+		if keptSame {
+			note += "; the kept parts are identical"
+		}
+	case wa == wb && na == nb:
+		st, note = "same", "byte for byte"
+		if ea.Truncated() || eb.Truncated() {
+			note = "by the digest of the whole output recorded at capture; only part of it is kept"
+		}
+	default:
+		st = "different"
+		if keptSame {
+			note = "the kept parts are identical: the outputs differ in the part not kept"
+		} else if ea.Truncated() || eb.Truncated() {
+			note = "lines below are from the kept parts only"
+		}
+	}
+	c.Aspects = append(c.Aspects, Aspect{"output", st, LineSafe(oa), LineSafe(ob), note})
+	if !keptSame {
+		c.OutputDiffOf = "output"
+		if ea.Truncated() || eb.Truncated() {
+			c.OutputDiffOf = "kept part"
+		}
+		c.OutputDiff, c.DiffOmitted = lineDiff(a.Output, b.Output, ea.ID, eb.ID, budget)
+	}
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+func equalInputs(a, b []store.Input) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		x, y := a[i], b[i]
+		if x.FromRun != y.FromRun || (x.FromRun == "" && x.Path != y.Path) || x.SHA256 != y.SHA256 || x.Partial != y.Partial {
+			return false
+		}
+	}
+	return true
+}
+
+func partial(e store.Execution) bool {
+	for _, in := range e.Inputs {
+		if in.Partial {
+			return true
+		}
+	}
+	return false
+}
+
+func sameOutcome(a, b store.Execution) bool {
+	if a.State != b.State {
+		return false
+	}
+	if a.ExitCode == nil || b.ExitCode == nil {
+		return a.ExitCode == nil && b.ExitCode == nil
+	}
+	return *a.ExitCode == *b.ExitCode
+}
+
+func sourceDesc(s gitx.Snapshot) string {
+	if !s.Git {
+		return "no git"
+	}
+	h := s.Head
+	if h == "" {
+		h = "(no commits)"
+	} else if len(h) > 10 {
+		h = h[:10]
+	}
+	if s.Dirty {
+		h += " + uncommitted " + short(s.DirtyHash)
+	}
+	return h
+}
+
+func orDetached(b string) string {
+	if b == "" {
+		return "(detached)"
+	}
+	return b
+}
+
+func workDesc(s RunSide) string {
+	d := s.Exec.WorkID
+	if s.Work.Title != "" {
+		d += " " + OneLine(clip(s.Work.Title, 80))
+	}
+	if s.Work.Status == "closed" {
+		d += " (closed)"
+	}
+	return d
+}
+
+func objDesc(s RunSide) string {
+	if s.Objective.Rev == 0 {
+		return fmt.Sprintf("%s r? (not readable)", s.Exec.WorkID)
+	}
+	d := fmt.Sprintf("%s r%d", s.Exec.WorkID, s.Objective.Rev)
+	if s.CurrentRev != 0 && s.CurrentRev != s.Objective.Rev {
+		d += fmt.Sprintf(" (current: r%d)", s.CurrentRev)
+	}
+	return d + ": " + OneLine(clip(s.Objective.Text, 120))
+}
+
+func assignDesc(s RunSide) string {
+	if s.Exec.AssignmentID == "" {
+		return "(none)"
+	}
+	if s.Assignment == nil {
+		return s.Exec.AssignmentID
+	}
+	return fmt.Sprintf("%s (%s, %s)", s.Exec.AssignmentID, s.Assignment.Participant, s.Assignment.Purpose)
+}
+
+// QuoteArgv shows a command so that each argument can be told apart: an
+// argument with spaces, quotes or control characters is quoted, and
+// control characters are escaped, so the text stays on one line without
+// merging or splitting arguments.
+func isControl(r rune) bool { return r < 0x20 || r == 0x7f || r == 0x85 || r == 0x2028 || r == 0x2029 }
+
+// LineSafe keeps s on one line without changing what it says: text with a
+// line break or other control character is shown quoted with escapes;
+// anything else, spaces included, is left as it is.
+func LineSafe(s string) string {
+	if strings.IndexFunc(s, isControl) >= 0 {
+		return strconv.Quote(s)
+	}
+	return s
+}
+
+// ClipLine shortens one-line text to n runes without touching its spacing.
+func ClipLine(s string, n int) string {
+	r := []rune(LineSafe(s))
+	if len(r) > n {
+		return string(r[:n-1]) + "…"
+	}
+	return string(r)
+}
+
+func QuoteArgv(argv []string) string {
 	q := make([]string, len(argv))
 	for i, a := range argv {
-		if a == "" || strings.ContainsAny(a, " \t\n'\"\\$`") {
+		switch {
+		case strings.IndexFunc(a, isControl) >= 0:
+			a = strconv.Quote(a) // escapes shown as text, e.g. "a\nb"
+		case a == "" || strings.ContainsAny(a, " '\"\\$`;&|<>()*?[]#~!{}"):
 			a = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
 		}
 		q[i] = a
 	}
-	return OneLine(strings.Join(q, " "))
+	return strings.Join(q, " ")
 }
 
 func inputs(e store.Execution) string {
 	var l []string
 	for _, in := range e.Inputs {
-		l = append(l, fmt.Sprintf("%s sha256:%s", in.Path, short(in.SHA256)))
+		l = append(l, InputLabel(in))
 	}
 	return strings.Join(l, ", ")
+}
+
+// InputLabel describes one input on one line: a file by path and digest,
+// the stored output of a run by its id, and whether that was partial.
+func InputLabel(in store.Input) string {
+	if in.FromRun == "" {
+		return fmt.Sprintf("%s sha256:%s", OneLine(in.Path), short(in.SHA256))
+	}
+	d := fmt.Sprintf("%s stored output sha256:%s (%d bytes)", in.FromRun, short(in.SHA256), in.Size)
+	if in.Partial {
+		d += fmt.Sprintf(", PARTIAL: %d bytes %s wrote were not kept and never reached this command; it read vhwb's marker line in their place", in.Omitted, in.FromRun)
+	}
+	return d
 }
 
 func orNone(s string) string {
@@ -180,11 +393,15 @@ func orNone(s string) string {
 func outputDesc(s RunSide) string {
 	switch s.OutputState {
 	case "verified":
-		d := fmt.Sprintf("%d bytes, sha256:%s, verified", len(s.Output), short(s.Exec.OutputSHA))
-		if s.Truncated {
-			d += ", TRUNCATED when captured"
+		e := s.Exec
+		if !e.Truncated() {
+			return fmt.Sprintf("%d bytes, sha256:%s, verified", len(s.Output), short(e.OutputSHA))
 		}
-		return d
+		kept := fmt.Sprintf("TRUNCATED when captured: its first and last %d bytes are kept, with vhwb's marker between (%d bytes stored, verified)", store.CaptureLimit/2, len(s.Output))
+		if sha, n, ok := e.Whole(); ok {
+			return fmt.Sprintf("%d bytes written, sha256:%s (recorded at capture); %s", n, short(sha), kept)
+		}
+		return kept + "; the whole is unknown (recorded before vhwb kept its digest)"
 	case "none":
 		return "none (" + s.Exec.Outcome() + ")"
 	}
@@ -195,32 +412,53 @@ func outputDesc(s RunSide) string {
 func OneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // lineDiff lists differing lines as "-X2:n text" / "+X9:n text", bounded by
-// budget bytes. Small outputs get a longest-common-subsequence alignment;
-// large ones are trimmed to the region between a common head and tail.
-func lineDiff(a, b, nameA, nameB string, budget int) ([]string, int) {
-	la, lb := splitLines(a), splitLines(b)
-	pre := 0
-	for pre < len(la) && pre < len(lb) && la[pre] == lb[pre] {
+// budget bytes (0: all). Lines common to the start and the end are skipped
+// without splitting them; a small differing middle gets a longest-common-
+// subsequence alignment; a large one lists X2's lines, then X9's, and stops
+// building lines once the budget is spent, so memory stays near the size of
+// the two outputs. It returns the lines and how many were not shown.
+func lineDiff(a, b []byte, nameA, nameB string, budget int) ([]string, int) {
+	// Common leading lines.
+	pre, off := 0, 0
+	for off < len(a) && off < len(b) {
+		ia, ib := lineEnd(a, off), lineEnd(b, off)
+		if ia != ib || !bytes.Equal(a[off:ia], b[off:ib]) {
+			break
+		}
 		pre++
+		off = ia
 	}
-	suf := 0
-	for suf < len(la)-pre && suf < len(lb)-pre && la[len(la)-1-suf] == lb[len(lb)-1-suf] {
-		suf++
+	// Common trailing lines, not overlapping the leading ones.
+	ea, eb := len(a), len(b)
+	for ea > off && eb > off {
+		sa, sb := lineStart(a, ea, off), lineStart(b, eb, off)
+		if !bytes.Equal(a[sa:ea], b[sb:eb]) {
+			break
+		}
+		ea, eb = sa, sb
 	}
-	ma, mb := la[pre:len(la)-suf], lb[pre:len(lb)-suf]
-	type op struct {
-		sign byte
-		n    int
-		text string
+	ma, mb := a[off:ea], b[off:eb]
+	na, nb := countLines(ma), countLines(mb)
+
+	var out []string
+	used, shown := 0, 0
+	add := func(sign byte, side string, n int, text []byte) bool {
+		line := fmt.Sprintf("%c%s:%d %s", sign, side, n, clipBytes(string(bytes.TrimSuffix(text, []byte("\n"))), 300))
+		if budget > 0 && used+len(line)+1 > budget {
+			return false
+		}
+		used += len(line) + 1
+		out = append(out, line)
+		shown++
+		return true
 	}
-	var ops []op
-	if len(ma)*len(mb) <= 1<<21 {
-		// LCS table over the differing middle.
-		w := len(mb) + 1
-		t := make([]int32, (len(ma)+1)*w)
-		for i := len(ma) - 1; i >= 0; i-- {
-			for j := len(mb) - 1; j >= 0; j-- {
-				if ma[i] == mb[j] {
+	if na*nb <= 1<<21 {
+		la, lb := splitLines(string(ma)), splitLines(string(mb))
+		w := len(lb) + 1
+		t := make([]int32, (len(la)+1)*w)
+		for i := len(la) - 1; i >= 0; i-- {
+			for j := len(lb) - 1; j >= 0; j-- {
+				if la[i] == lb[j] {
 					t[i*w+j] = t[(i+1)*w+j+1] + 1
 				} else if t[(i+1)*w+j] >= t[i*w+j+1] {
 					t[i*w+j] = t[(i+1)*w+j]
@@ -229,42 +467,72 @@ func lineDiff(a, b, nameA, nameB string, budget int) ([]string, int) {
 				}
 			}
 		}
+		total := 0
 		i, j := 0, 0
-		for i < len(ma) || j < len(mb) {
+		full := false
+		for i < len(la) || j < len(lb) {
 			switch {
-			case i < len(ma) && j < len(mb) && ma[i] == mb[j]:
+			case i < len(la) && j < len(lb) && la[i] == lb[j]:
 				i, j = i+1, j+1
-			case j >= len(mb) || (i < len(ma) && t[(i+1)*w+j] >= t[i*w+j+1]):
-				ops = append(ops, op{'-', pre + i + 1, ma[i]})
+				continue
+			case j >= len(lb) || (i < len(la) && t[(i+1)*w+j] >= t[i*w+j+1]):
+				if !full && !add('-', nameA, pre+i+1, []byte(la[i])) {
+					full = true
+				}
 				i++
 			default:
-				ops = append(ops, op{'+', pre + j + 1, mb[j]})
+				if !full && !add('+', nameB, pre+j+1, []byte(lb[j])) {
+					full = true
+				}
 				j++
 			}
+			total++
 		}
-	} else {
-		for i, l := range ma {
-			ops = append(ops, op{'-', pre + i + 1, l})
-		}
-		for j, l := range mb {
-			ops = append(ops, op{'+', pre + j + 1, l})
-		}
+		return out, total - shown
 	}
-	var out []string
-	used := 0
-	for k, o := range ops {
-		side := nameA
-		if o.sign == '+' {
-			side = nameB
+	for _, side := range []struct {
+		sign byte
+		name string
+		m    []byte
+	}{{'-', nameA, ma}, {'+', nameB, mb}} {
+		for k, o := 0, 0; o < len(side.m); k++ {
+			e := lineEnd(side.m, o)
+			if !add(side.sign, side.name, pre+k+1, side.m[o:e]) {
+				return out, na + nb - shown
+			}
+			o = e
 		}
-		line := fmt.Sprintf("%c%s:%d %s", o.sign, side, o.n, clipBytes(o.text, 300))
-		if budget > 0 && used+len(line)+1 > budget {
-			return out, len(ops) - k
-		}
-		used += len(line) + 1
-		out = append(out, line)
 	}
 	return out, 0
+}
+
+// lineEnd returns the index just after the line starting at off (after its
+// newline, or the end of b).
+func lineEnd(b []byte, off int) int {
+	if i := bytes.IndexByte(b[off:], '\n'); i >= 0 {
+		return off + i + 1
+	}
+	return len(b)
+}
+
+// lineStart returns where the last line ending at end begins, not before min.
+func lineStart(b []byte, end, min int) int {
+	i := end - 1
+	if i >= min && b[i] == '\n' {
+		i--
+	}
+	for i >= min && b[i] != '\n' {
+		i--
+	}
+	return i + 1
+}
+
+func countLines(b []byte) int {
+	n := bytes.Count(b, []byte("\n"))
+	if len(b) > 0 && b[len(b)-1] != '\n' {
+		n++
+	}
+	return n
 }
 
 func splitLines(s string) []string {

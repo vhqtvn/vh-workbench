@@ -225,9 +225,30 @@ differ, bounded. It draws no conclusion: two differences next to each other
 are not a cause and its effect, and an exit status is not the objective
 met. Output is compared only after its digest is checked.
 
+Each status is decided from the recorded values, never from the text shown
+for them: argv as a list of arguments; the work item, the revision the run
+bears on (its assignment's, if any) and the assignment as separate
+aspects; across two work items, their objective texts; the commit and
+uncommitted changes apart from the branch label. A label may merge what
+differs ("under r1" of two work items) or split what is the same (two
+branch names for one commit). Output means everything the command wrote:
+capture records the digest and length of the whole stream, so two outputs
+that differ only in a part that was not kept are *different*; a run
+recorded before that digest existed, with part of its output dropped, is
+*unknown*, not "same" because the kept parts match.
+
 Judging old output under a new criterion is a new run whose input is the
 stored output (`run --stdin-from X`); the old run is neither re-run nor
-edited, and nothing re-executes a recorded command by itself. A run made
+edited, and nothing re-executes a recorded command by itself. That run is
+recorded on X's work item unless another is named (`run W` or `--for A`),
+since it is about X, not about whatever has the focus; if X's work item is
+closed it is refused until a destination is named, and naming the closed
+one records there without reopening it. A plain run whose focus is a closed
+work item is refused the same way. The input is recorded by run id, not by
+a label, and X lists every run that read it, on any work item. When X's
+output was truncated at capture, the judging command would read a part as
+the whole, so it is refused unless `--partial` is given, and the new run
+records the input as partial, with the number of bytes it never saw. A run made
 under an objective revision that is no longer current is marked so; whether
 it still applies is the owner's reading (`add observation --re X`), which
 then travels with the run into later packages.
@@ -292,4 +313,4 @@ manifests, roster/governance, the large `doctor`, self-update (see below).
 - **Privacy and independence are cooperative.** Private notes and tries, and what an independent participant should not read yet, are filtered by the CLI for whoever `VHWB_ACTOR` names; `--as owner` or reading the store directly shows everything.
 - **A different repository at a bound path** is noticed only once something has been recorded from that path, and not if the new repository's commits are byte-identical to recorded ones.
 - **compare sees only what was recorded.** Defaults a program applies, files it read without `--input`, the environment and tool versions are not recorded; compare says so rather than guessing.
-- **Output dropped at capture is gone.** A run keeps the first and last 16 MiB; paging cannot recover the middle.
+- **Output dropped at capture is gone.** A run keeps the first and last 16 MiB; paging cannot recover the middle. Its digest and length are kept, which is enough to tell two outputs apart, not to say how they differ.
