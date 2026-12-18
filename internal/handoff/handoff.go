@@ -279,7 +279,7 @@ func (m Manifest) text() string {
 		fmt.Fprintf(&b, "- The mandatory part alone exceeds the budget by %d bytes. It was not cut: the objective, corrections and instructions are always given in full.\n", m.Mandatory-m.Budget)
 	}
 	if len(m.Omitted)+m.OmittedOther == 0 {
-		b.WriteString("- Nothing was left out.\n")
+		b.WriteString("- Nothing was left out to fit the budget.\n")
 	} else {
 		fmt.Fprintf(&b, "- Left out to fit (%d): %s. They exist; do not assume they are empty. Retrieve one with `vhwb show <id>`, everything with `%s`.\n", len(m.Omitted)+m.OmittedOther, idList(m.Omitted, m.OmittedOther), m.Retrieve)
 	}

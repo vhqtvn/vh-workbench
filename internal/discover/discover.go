@@ -25,6 +25,8 @@ type Item struct {
 	// Name and Text are searched; Name (command name, heading) weighs more.
 	Name string `json:"-"`
 	Text string `json:"-"`
+	// Weight multiplies the score; 0 is taken as 1.
+	Weight float64 `json:"-"`
 }
 
 // Hit is a ranked search result.
@@ -119,7 +121,16 @@ func Search(items []Item, query string, n int) []Hit {
 			seen[t] = true
 			f := d.tf[t]
 			if f == 0 {
-				continue
+				// "bench" and "benchmark": a term that begins the other
+				// counts for half.
+				for dt, n := range d.tf {
+					if len(t) >= 4 && len(dt) >= 4 && (strings.HasPrefix(dt, t) || strings.HasPrefix(t, dt)) {
+						f += n / 2
+					}
+				}
+				if f == 0 {
+					continue
+				}
 			}
 			idf := math.Log(1 + (float64(len(items))-float64(df[t])+0.5)/(float64(df[t])+0.5))
 			score += idf * f * (k1 + 1) / (f + k1*(1-b+b*d.len/avg))
@@ -130,6 +141,9 @@ func Search(items []Item, query string, n int) []Hit {
 		}
 		// Covering more of the question matters more than repeating one word.
 		score *= float64(len(matched)) / float64(len(seen))
+		if w := items[i].Weight; w > 0 {
+			score *= w
+		}
 		hits = append(hits, Hit{Item: items[i], Score: math.Round(score*100) / 100, Matched: matched, Snippet: snippet(items[i].Text, matched)})
 	}
 	sort.SliceStable(hits, func(i, j int) bool { return hits[i].Score > hits[j].Score })

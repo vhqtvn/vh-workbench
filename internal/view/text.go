@@ -85,7 +85,7 @@ func Text(o *Overview) string {
 		if e.State == "finished" && !e.SourceCurrent && e.SourceTracked {
 			line := fmt.Sprintf(" %s%s  %-7s `%s`", mark(e.ID), e.ID, e.Outcome, clip(strings.Join(e.Argv, " "), 50))
 			if e.Criterion != "" {
-				line += "  checks: " + clip(e.Criterion, 60)
+				line += "  meant to check: " + clip(e.Criterion, 60)
 			}
 			earlier = append(earlier, line+fmt.Sprintf("  (%s, was %s)\n        changed since: %s", e.Attribution, e.Source.Short(), Paths(e.ChangedSince, e.ChangedKnown, 4)))
 			continue
@@ -98,7 +98,7 @@ func Text(o *Overview) string {
 		}
 		line := fmt.Sprintf(" %s%s  %-7s `%s`", mark(e.ID), e.ID, e.Outcome, clip(strings.Join(e.Argv, " "), 70))
 		if e.Criterion != "" {
-			line += fmt.Sprintf("\n        checks: %s", clip(e.Criterion, 200))
+			line += fmt.Sprintf("\n        meant to check: %s", clip(e.Criterion, 200))
 		}
 		line += fmt.Sprintf("\n        %s, by %s, %s; %s", e.Attribution, e.Actor, when(e.RequestedAt), src)
 		if e.State == "finished" {

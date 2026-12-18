@@ -307,12 +307,24 @@ func cmdFind(c *ctx, args []string) error {
 		if err != nil {
 			return err
 		}
-		wi, err := workItems(s, actor == s.Config.Owner, ind)
+		// --for searches on behalf of that assignment's participant, who
+		// never sees private notes, whoever runs the command.
+		private := actor == s.Config.Owner && *forA == ""
+		wi, err := workItems(s, private, ind)
 		if err != nil {
 			return err
 		}
+		// Asked for recorded work: the project's own records come before
+		// vhwb's documentation about itself.
+		for k := range wi {
+			wi[k].Weight = 2
+		}
 		items = append(items, wi...)
-		scope += ", and the work recorded in " + s.Project.Name + " as " + actor + " may see it"
+		who := actor
+		if *forA != "" {
+			who = "the participant of " + store.NormID(*forA)
+		}
+		scope += ", and the work recorded in " + s.Project.Name + " as " + who + " may see it"
 		if ind {
 			scope += fmt.Sprintf(" (independent participant of %s: earlier reports, hypotheses and proposals are not searched)", aid)
 		}
@@ -589,6 +601,7 @@ func cmdGuide(c *ctx, args []string) error {
 			st.NextSteps = append(st.NextSteps, fmt.Sprintf("You have assignment %s: `vhwb show %s --raw` is its package, then `vhwb check %s`.", id, id, id))
 		}
 		st.NextSteps = append(st.NextSteps, "vhwb status — the open work here; `vhwb work show W` for one item in full.")
+		st.NextSteps = append(st.NextSteps, "Resuming work after a session ran out of context? `vhwb handoff --to \"$VHWB_ACTOR\" --purpose continue` gives you a package of where things stand.")
 		if st.Attention > 0 {
 			st.NextSteps = append(st.NextSteps, fmt.Sprintf("%d item(s) may need the owner; `vhwb work show` lists them under MAY NEED YOU.", st.Attention))
 		}

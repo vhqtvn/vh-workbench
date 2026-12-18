@@ -280,3 +280,22 @@ func TestUnknownCommandSuggestsWhatMatches(t *testing.T) {
 		t.Fatalf("flag before command: exit %d, %s", code, errb.String())
 	}
 }
+
+// From the live evaluation: a participant asking about a "benchmark" must
+// find a run labelled "bench", and a private note must not be revealed by
+// the way it is refused.
+func TestFindingsFromTheLiveDiscoveryEvaluation(t *testing.T) {
+	e := newEnv(t)
+	dir := story(e)
+	e.ok(dir, "run", "--quiet", "--checks", "bench: 20 reconnects, prints p50/p95", "--", "true")
+	out := e.ok(dir, "find", "--work", "-n", "3", "benchmark reconnect latency")
+	if !strings.Contains(out, "bench: 20 reconnects") && !strings.Contains(out, "X11") {
+		t.Fatalf("a benchmark run was not found by 'benchmark':\n%s", out)
+	}
+	private := e.fails(1, dir, "show", "N3", "--as", "agent:x")
+	missing := e.fails(1, dir, "show", "N999", "--as", "agent:x")
+	if strings.Replace(private, "N3", "N999", 1) != missing {
+		t.Fatalf("a private note is refused differently from a missing one:\n%s\n%s", private, missing)
+	}
+	mustContain(t, e.ok(dir, "guide"), "Resuming work after a session ran out of context")
+}

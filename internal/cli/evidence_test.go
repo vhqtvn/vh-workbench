@@ -91,7 +91,7 @@ func TestEarlierSourceEvidenceIsCompactAndSeparate(t *testing.T) {
 	}
 	now, old := est[:sep], est[sep:]
 	// Current evidence comes first, in full, with the owner's decision.
-	mustContain(t, now, "X4  exit 0", "checks: new data has gamma", "source unchanged since", "ship it")
+	mustContain(t, now, "X4  exit 0", "meant to check: new data has gamma", "source unchanged since", "ship it")
 	mustNotContain(t, now, "X2", "X3")
 	// Earlier evidence is still there, attributed to its source, one line per run.
 	mustNotContain(t, old, "X4", "source unchanged since")
@@ -109,7 +109,7 @@ func TestEarlierSourceEvidenceIsCompactAndSeparate(t *testing.T) {
 			t.Fatalf("%s appears on %d lines of the earlier-source block, want 1:\n%s", id, n, old)
 		}
 	}
-	mustContain(t, old, "checks: old data has beta")
+	mustContain(t, old, "meant to check: old data has beta")
 	// ... each followed by the files that differ from the source as it is now.
 	if got := len(strings.Split(strings.TrimSpace(old), "\n")); got != 5 || strings.Count(old, "changed since: data.txt") != 2 {
 		t.Fatalf("earlier-source block is %d lines, want a heading and 2 runs with their changed files:\n%s", got, old)

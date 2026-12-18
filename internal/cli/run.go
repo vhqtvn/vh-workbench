@@ -408,7 +408,9 @@ func cmdShow(c *ctx, args []string) error {
 			return err
 		}
 		if e.Private && c.actor(s, "") != s.Config.Owner {
-			return fmt.Errorf("%s is a private owner note", id)
+			// The same answer as for an id that does not exist: a refusal
+			// would tell a participant that a private note is there.
+			return fmt.Errorf("entry %s: %w", id, store.ErrNotFound)
 		}
 		return c.emit(e, func(w io.Writer) {
 			fmt.Fprintf(w, "%s  %s by %s at %s (%s)\n\n%s\n", e.ID, e.Kind, e.Author, e.CreatedAt, entryAttribution(s, e), e.Body)
