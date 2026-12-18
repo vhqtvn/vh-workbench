@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -101,12 +102,23 @@ func listenUnix(p string) (net.Listener, func(), error) {
 		// The lock proves no vhwb holding it serves here, not that nothing
 		// does: a vhwb from before the lock, or another program, may be
 		// listening. Only a socket nobody answers on is stale.
-		if conn, err := net.DialTimeout("unix", p, time.Second); err == nil {
+		conn, err := net.DialTimeout("unix", p, time.Second)
+		if err == nil {
 			conn.Close()
 			lock.Close()
 			return nil, nil, fmt.Errorf("something is already listening on %s (not holding vhwb's lock: another program or an older vhwb); it was left alone", p)
 		}
-		os.Remove(p)
+		// Only "connection refused" proves a stream socket with nobody
+		// behind it. A datagram socket in use answers a stream dial with
+		// EPROTOTYPE, a busy listener may time out: neither is stale.
+		if !errors.Is(err, syscall.ECONNREFUSED) {
+			lock.Close()
+			return nil, nil, fmt.Errorf("%s is a socket that could not be shown to be unused (%v); it was left alone — remove it yourself if you know it is stale", p, err)
+		}
+		// Remove it only if it is still the file that was probed.
+		if again, err := os.Lstat(p); err == nil && os.SameFile(st, again) {
+			os.Remove(p)
+		}
 	}
 	ln, err := net.Listen("unix", p)
 	if err != nil {

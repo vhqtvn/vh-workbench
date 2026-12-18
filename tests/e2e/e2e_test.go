@@ -392,6 +392,22 @@ func TestServeSocketOwnership(t *testing.T) {
 		t.Fatal("a live foreign socket was removed")
 	}
 
+	// A live datagram socket answers a stream dial with an error other
+	// than "refused": not provably unused, so it is left alone.
+	dgram := filepath.Join(dir, "dgram.sock")
+	pc, err := net.ListenPacket("unixgram", dgram)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pc.Close()
+	_, stderr, code = e.vhwb(nil, "serve", "--socket", dgram)
+	if code == 0 || !strings.Contains(stderr, "could not be shown to be unused") {
+		t.Fatalf("live datagram socket: exit %d, %s", code, stderr)
+	}
+	if st, err := os.Lstat(dgram); err != nil || st.Mode()&os.ModeSocket == 0 {
+		t.Fatal("a live datagram socket was removed")
+	}
+
 	// Something that is not a socket is never removed.
 	plain := filepath.Join(dir, "notes.txt")
 	os.WriteFile(plain, []byte("keep me"), 0o600)
