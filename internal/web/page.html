@@ -70,7 +70,7 @@ code{font:13px ui-monospace,monospace;background:var(--card);border:1px solid va
 <div class="mut">{{.Author}} on {{.AssignmentID}} · {{when .CreatedAt}} · {{.Source.Short}}</div>
 <details><summary>{{clip .Body 110}}</summary><div class="pre">{{.Body}}</div></details>
 {{if .Reconciled}}<div class="mut">your reading against r{{.Reconciled.IntentRev}}: <b>{{.Reconciled.Verdict}}</b> {{.Reconciled.Note}}</div>{{else if .Earlier}}
-<form method="post" action="{{$p}}/w/{{$o.Work.ID}}/act"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="action" value="reconcile"><input type="hidden" name="id" value="{{.ID}}">
+<form method="post" action="{{$p}}/w/{{$o.Work.ID}}/act"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="action" value="reconcile"><input type="hidden" name="id" value="{{.ID}}"><input type="hidden" name="seen" value="{{$cur}}">
 <select name="verdict"><option value="">how does this bear on r{{$cur}}?</option><option>applies</option><option>partial</option><option>evidence-only</option><option>obsolete</option></select><input type="text" name="text" placeholder="note"><button>reconcile</button></form>{{end}}</li>{{end}}
 {{range $o.Observed}}{{template "entry" (dict "P" $p "O" $o "E" .)}}{{end}}</ul>{{end}}
 
@@ -90,7 +90,7 @@ code{font:13px ui-monospace,monospace;background:var(--card);border:1px solid va
 <h2>Assignments</h2><ul class="items">{{range $o.Assignments}}
 <li><a class="id" href="{{$p}}/i/{{.ID}}">{{.ID}}</a>→ {{.Participant}} <span class="tag">{{.Purpose}}</span>{{if .Stale}}<span class="tag old">for earlier objective r{{.IntentRev}}</span>{{else}}<span class="tag">r{{.IntentRev}}</span>{{end}}{{if .Awaiting}}<span class="tag old">awaiting report</span>{{end}}{{if ne .Status "open"}}<span class="tag">{{.Status}}</span>{{end}}
 <div class="mut">{{.Source.Short}} · {{when .CreatedAt}}{{range .Results}} · reported {{.}}{{end}}</div></li>{{end}}</ul>
-<details><summary>prepare a handoff</summary><form method="post" action="{{$p}}/w/{{$o.Work.ID}}/act"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="action" value="handoff">
+<details><summary>prepare a handoff</summary><form method="post" action="{{$p}}/w/{{$o.Work.ID}}/act"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="action" value="handoff"><input type="hidden" name="seen" value="{{$o.Intent.Rev}}">
 <input type="text" name="to" placeholder="who: claude-code, opencode, local:model, …"><select name="purpose"><option>continue</option><option>implement</option><option>debug</option><option>investigate</option><option>review</option></select>
 <textarea name="text" rows="2" placeholder="the bounded part you want from them (optional)"></textarea><button>create assignment</button>
 <div class="mut">investigate and review withhold earlier interpretations. Your notes are never included.</div></form></details>
@@ -99,7 +99,7 @@ code{font:13px ui-monospace,monospace;background:var(--card);border:1px solid va
 <div class="pre">{{join .Argv}}</div><div class="mut">{{if .Criterion}}meant to check: {{.Criterion}} · {{end}}{{.Attribution}} · {{when .RequestedAt}} · share: vhwb share {{.ID}}</div></li>{{end}}</ul>{{end}}
 
 <h2>What you were thinking — private, never handed off</h2><ul class="items">{{range $o.Notes}}{{template "entry" (dict "P" $p "O" $o "E" .)}}{{end}}</ul>
-<form method="post" action="{{$p}}/w/{{$o.Work.ID}}/act"><input type="hidden" name="token" value="{{.Token}}">
+<form method="post" action="{{$p}}/w/{{$o.Work.ID}}/act"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="seen" value="{{$cur}}">
 <textarea name="text" rows="3" placeholder="A thought, an observation, a correction…"></textarea>
 <select name="action"><option value="note">private note (changes nothing)</option><option value="correction">correction (every participant must respect it)</option><option value="observation">observation (shared)</option><option value="decision">decision</option><option value="outcome">outcome (what actually changed)</option></select><button>add</button></form>
 <form method="post" action="{{$p}}/w/{{$o.Work.ID}}/act"><input type="hidden" name="token" value="{{.Token}}"><input type="hidden" name="action" value="seen"><button>mark everything seen</button></form>

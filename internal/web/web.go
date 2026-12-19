@@ -307,6 +307,11 @@ func (s *Server) work(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "work", data)
 }
 
+// revisionBound are the actions written against the objective a page
+// showed. A private note is not (it changes nothing and is the owner's own);
+// a revise carries its base instead.
+var revisionBound = map[string]bool{"correction": true, "observation": true, "decision": true, "outcome": true, "reconcile": true, "handoff": true}
+
 // act applies one owner action from a form. The web view always acts as the owner.
 func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 	sess, err := s.open(r)
@@ -323,14 +328,26 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	switch action := f.Get("action"); action {
+	action := f.Get("action")
+	// What participants see, a reading and a handoff are written against the
+	// objective the page showed; the store refuses them if another is
+	// current when they commit. A form that does not say which one it
+	// showed is refused rather than recorded under whatever is current.
+	seen := 0
+	if revisionBound[action] {
+		if seen, err = strconv.Atoi(f.Get("seen")); err != nil || seen < 1 {
+			redirect(w, r, back, fmt.Errorf("this form did not say which objective it was showing; nothing was recorded. Reload the page and try again"))
+			return
+		}
+	}
+	switch action {
 	case "note", "correction", "observation", "decision", "outcome":
-		_, err = st.AddEntry(store.Entry{WorkID: wid, Kind: action, Author: owner, Body: text, ReID: store.NormID(f.Get("id"))})
+		_, err = st.AddEntry(store.Entry{WorkID: wid, Kind: action, Author: owner, Body: text, ReID: store.NormID(f.Get("id")), ExpectRev: seen})
 	case "revise":
 		base, _ := strconv.Atoi(f.Get("base"))
 		_, err = st.Revise(wid, base, text, f.Get("reason"), owner)
 	case "reconcile":
-		_, err = st.Reconcile(store.NormID(f.Get("id")), f.Get("verdict"), text, owner)
+		_, err = st.ReconcileAt(store.NormID(f.Get("id")), f.Get("verdict"), text, owner, seen)
 	case "seen":
 		err = st.MarkSeen(wid)
 	case "handoff":
@@ -339,7 +356,7 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		var a store.Assignment
-		if a, _, err = handoff.Create(sess, handoff.Request{WorkID: wid, To: strings.TrimSpace(f.Get("to")), Purpose: f.Get("purpose"), Brief: text, Actor: owner}); err == nil {
+		if a, _, err = handoff.Create(sess, handoff.Request{WorkID: wid, To: strings.TrimSpace(f.Get("to")), Purpose: f.Get("purpose"), Brief: text, Actor: owner, ExpectRev: seen}); err == nil {
 			back = "p/" + sess.Project.ID + "/i/" + a.ID
 		}
 	default:

@@ -13,6 +13,7 @@ import (
 
 	"github.com/vhqtvn/vh-workbench/internal/handoff"
 	"github.com/vhqtvn/vh-workbench/internal/home"
+	"github.com/vhqtvn/vh-workbench/internal/registry"
 	"github.com/vhqtvn/vh-workbench/internal/store"
 	"github.com/vhqtvn/vh-workbench/internal/workspace"
 )
@@ -172,7 +173,9 @@ func TestFormActionsKeepTheInvariants(t *testing.T) {
 		t.Fatal("stale revise overwrote the objective")
 	}
 	// A handoff from the page never includes the private note.
-	resp, _ = f.post(act, url.Values{"token": {tok}, "action": {"handoff"}, "to": {"local:m"}, "purpose": {"continue"}})
+	_, w1 := f.get("/p/" + f.pid + "/w/W1")
+	ho := formFor(t, w1, "handoff").fill("to", "local:m")
+	resp, _ = f.post(ho.Action, ho.Values)
 	_, pkg := f.get("/" + strings.TrimPrefix(resp.Header.Get("Location"), "/"))
 	if !strings.Contains(pkg, "the second objective") || strings.Contains(pkg, "PRIVATE-THOUGHT") {
 		t.Fatalf("handoff page wrong:\n%s", pkg)
@@ -236,4 +239,69 @@ func TestProxyPrefixKeepsLinksRelative(t *testing.T) {
 	if resp, _ := f.get("/p/p-doesnotexist/w/W1"); resp.StatusCode != 404 {
 		t.Fatalf("unknown project: %d", resp.StatusCode)
 	}
+}
+
+// The owner reads a page at r2 and, while another client revises to r3,
+// judges a result and prepares a handoff from it. Submitted as the browser
+// would (the rendered forms, only the controls a person fills), neither may
+// be recorded under r3: nothing is written, no assignment or package is
+// made, and after reloading the same request succeeds once, under r3.
+func TestFormsFromAPageAreNotRecordedUnderALaterObjective(t *testing.T) {
+	f := setup(t)
+	_, page := f.get("/p/" + f.pid + "/w/W1")
+	rec := formFor(t, page, "reconcile").fill("verdict", "applies").fill("text", "written at r2")
+	ho := formFor(t, page, "handoff").fill("to", "agent:b").fill("text", "written at r2")
+	ent := formFor(t, page, "note").fill("action", "observation").fill("text", "written at r2")
+
+	sess, err := workspace.OpenProject(f.h, mustRegistry(t, f.h), f.pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer sess.Close()
+	if _, err := sess.Store.Revise("W1", 2, "the third objective", "moved by another client", "agent:a"); err != nil {
+		t.Fatal(err)
+	}
+	count := func() (int, int, int) {
+		rcs, _ := sess.Store.Reconciliations("W1")
+		as, _ := sess.Store.Assignments("W1")
+		es, _ := sess.Store.Entries("W1")
+		return len(rcs), len(as), len(es)
+	}
+	r0, a0, e0 := count()
+	for _, form := range []*htmlForm{rec, ho, ent} {
+		resp, _ := f.post(form.Action, form.Values)
+		if loc, _ := url.QueryUnescape(resp.Header.Get("Location")); resp.StatusCode != 303 && resp.StatusCode != 409 || resp.StatusCode == 303 && !strings.Contains(loc, "/w/W1") {
+			t.Fatalf("%s: %d %q", form.Values.Get("action"), resp.StatusCode, loc)
+		}
+	}
+	if r, a, e := count(); r != r0 || a != a0 || e != e0 {
+		t.Fatalf("recorded under r3 from a page showing r2: readings %d→%d, assignments %d→%d, entries %d→%d", r0, r, a0, a, e0, e)
+	}
+	// A form that does not say which objective it showed is refused too.
+	stripped := formFor(t, page, "reconcile").fill("verdict", "applies")
+	stripped.Values.Del("seen")
+	f.post(stripped.Action, stripped.Values)
+	if r, _, _ := count(); r != r0 {
+		t.Fatal("a reading without the objective it was made against was recorded")
+	}
+	// Reloaded at r3, the same reading is recorded once, under r3.
+	_, page = f.get("/p/" + f.pid + "/w/W1")
+	again := formFor(t, page, "reconcile").fill("verdict", "applies").fill("text", "read at r3")
+	if resp, _ := f.post(again.Action, again.Values); resp.StatusCode != 303 {
+		t.Fatalf("reload and retry: %d", resp.StatusCode)
+	}
+	rcs, _ := sess.Store.Reconciliations("W1")
+	if len(rcs) != r0+1 || rcs[len(rcs)-1].IntentRev != 3 || rcs[len(rcs)-1].Note != "read at r3" {
+		t.Fatalf("readings after retry: %+v", rcs)
+	}
+}
+
+func mustRegistry(t *testing.T, h home.Home) *registry.Registry {
+	t.Helper()
+	reg, err := registry.Open(h.RegistryPath(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { reg.Close() })
+	return reg
 }
