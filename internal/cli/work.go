@@ -165,6 +165,10 @@ func addEntry(c *ctx, name, kind string, args []string) error {
 	forA := fs.String("for", "", "the assignment this was produced under")
 	re := fs.String("re", "", "the item this responds to (e.g. a decision on proposal N7)")
 	file := fs.String("file", "", "read the text from a file (- for stdin)")
+	var seen *int
+	if kind != "note" {
+		seen = fs.Int("seen", 0, "the objective revision you wrote this against: if another is current, nothing is recorded")
+	}
 	var withdraw, replaces *string
 	if kind == "correction" {
 		replaces = fs.String("replaces", "", "the correction this one replaces (it is kept, marked as replaced)")
@@ -223,6 +227,9 @@ func addEntry(c *ctx, name, kind string, args []string) error {
 	}
 	if e.Body, err = c.text(pos, *file); err != nil {
 		return err
+	}
+	if seen != nil {
+		e.ExpectRev = *seen
 	}
 	if e, err = s.Store.AddEntry(e); err != nil {
 		return err

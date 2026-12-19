@@ -1,6 +1,8 @@
 package web
 
 import (
+	"github.com/vhqtvn/vh-workbench/internal/store"
+	"github.com/vhqtvn/vh-workbench/internal/workspace"
 	"html"
 	"net/url"
 	"regexp"
@@ -95,4 +97,42 @@ func (f *htmlForm) fill(name, value string) *htmlForm {
 	}
 	f.Values.Set(name, value)
 	return f
+}
+
+// Every form on the pages that posts an action bound to the objective says
+// which objective it showed: a form without it is refused, so a missing
+// field would silently disable that form.
+func TestEveryRevisionBoundFormSaysWhichObjective(t *testing.T) {
+	f := setup(t)
+	sess, err := workspace.OpenProject(f.h, mustRegistry(t, f.h), f.pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sess.Store.AddEntry(store.Entry{WorkID: "W1", Kind: "proposal", Author: "agent:a", Body: "a proposal to decide"})
+	sess.Store.AddEntry(store.Entry{WorkID: "W1", Kind: "hypothesis", Author: "agent:a", Body: "a hypothesis"})
+	sess.Close()
+	seen := map[string]bool{}
+	for _, path := range []string{"/p/" + f.pid + "/w/W1", "/p/" + f.pid + "/i/R4", "/p/" + f.pid + "/i/A2"} {
+		_, body := f.get(path)
+		for _, form := range formsOn(t, body) {
+			actions := []string{form.Values.Get("action")}
+			for _, a := range actions {
+				seen[a] = true
+				if revisionBound[a] && form.Values.Get("seen") == "" {
+					t.Errorf("%s: the %s form does not say which objective it showed", path, a)
+				}
+			}
+		}
+	}
+	for _, want := range []string{"decision", "reconcile", "handoff", "revise"} {
+		if !seen[want] {
+			t.Errorf("no %s form rendered: the check above did not cover it", want)
+		}
+	}
+	// The decide form, submitted as rendered, records the decision.
+	_, body := f.get("/p/" + f.pid + "/w/W1")
+	d := formFor(t, body, "decision").fill("text", "zz-decided")
+	if resp, _ := f.post(d.Action, d.Values); resp.StatusCode != 303 || strings.Contains(resp.Header.Get("Location"), "?m=") {
+		t.Fatalf("decide: %d %q", resp.StatusCode, resp.Header.Get("Location"))
+	}
 }

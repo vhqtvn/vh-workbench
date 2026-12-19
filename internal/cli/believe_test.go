@@ -663,3 +663,26 @@ func TestANoteOnAnAssignmentOrFileIsFoundFromIt(t *testing.T) {
 		t.Fatalf("independent reviewer:\n%s", out)
 	}
 }
+
+// An agent that read the objective at r1 can say so; if the owner has
+// revised meanwhile, its observation, reading or handoff is not recorded
+// against r2. Without --seen nothing changes.
+func TestSeenOnTheCommandLine(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	e.ok(dir, "handoff", "--to", "agent:a") // A2
+	t.Setenv("VHWB_ACTOR", "agent:a")
+	e.ok(dir, "report", "A2", "--status", "done", "-m", "done") // R3
+	t.Setenv("VHWB_ACTOR", "")
+	e.ok(dir, "revise", "--base", "1", "--reason", "moved", "o2")
+	for _, args := range [][]string{{"add", "observation", "--seen", "1", "zz-obs"}, {"reconcile", "R3", "applies", "--seen", "1"}, {"handoff", "--to", "agent:b", "--brief", "zz-brief", "--seen", "1"}} {
+		if out := e.fails(3, dir, args...); !strings.Contains(out, "written against revision 1, and it is now revision 2") {
+			t.Fatalf("%v: %s", args, out)
+		}
+	}
+	if out := e.ok(dir, "work", "show", "--json"); strings.Contains(out, "zz-") || strings.Contains(out, "agent:b") {
+		t.Fatalf("something was recorded:\n%s", out)
+	}
+	mustContain(t, e.ok(dir, "reconcile", "R3", "applies", "--seen", "2"), "against objective r2")
+	mustContain(t, e.ok(dir, "add", "observation", "zz-no-seen"), "observation recorded")
+}

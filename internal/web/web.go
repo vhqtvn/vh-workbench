@@ -393,7 +393,7 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 			back = "p/" + sess.Project.ID + "/i/" + a.ID
 		}
 	default:
-		err = fmt.Errorf("unknown action %q", action)
+		err = fmt.Errorf("unknown action %q", view.ClipLine(action, 40))
 	}
 	s.redirect(w, r, back, err)
 }

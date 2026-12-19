@@ -22,6 +22,7 @@ func cmdHandoff(c *ctx, args []string) error {
 	brief := fs.String("brief", "", "the bounded part you want from this participant")
 	budget := fs.Int("budget", 0, "size bound in bytes for the package; optional items are left out (and named) to fit, the objective, corrections and instructions never are (default from config; use a small value for local models)")
 	outFile := fs.String("out", "", "also write the package to this file")
+	seen := fs.Int("seen", 0, "the objective revision the brief was written against: if the package would state another, no assignment is made")
 	pos, _, err := c.parse(args)
 	if err != nil {
 		return err
@@ -46,7 +47,7 @@ func cmdHandoff(c *ctx, args []string) error {
 		return usageErr("who is this for? pass --to NAME")
 	}
 	c.warnContinuity(s, s.Snapshot())
-	a, pkg, man, err := handoff.CreateWithManifest(s, handoff.Request{WorkID: id, To: *to, Purpose: *purpose, Brief: *brief, Budget: *budget, Actor: c.actor(s, "")})
+	a, pkg, man, err := handoff.CreateWithManifest(s, handoff.Request{WorkID: id, To: *to, Purpose: *purpose, Brief: *brief, Budget: *budget, Actor: c.actor(s, ""), ExpectRev: *seen})
 	if err != nil {
 		return err
 	}
@@ -368,6 +369,7 @@ func short(s string) string {
 func cmdReconcile(c *ctx, args []string) error {
 	fs := c.flags("reconcile")
 	note := fs.String("m", "", "why")
+	seen := fs.Int("seen", 0, "the objective revision you judged it against: if another is current, nothing is recorded")
 	pos, _, err := c.parse(args)
 	if err != nil {
 		return err
@@ -382,7 +384,7 @@ func cmdReconcile(c *ctx, args []string) error {
 	if err := c.ownerOnly(s, "Deciding how a result bears on the objective", "Record your reading with `vhwb add observation`."); err != nil {
 		return err
 	}
-	rc, err := s.Store.Reconcile(store.NormID(pos[0]), pos[1], *note, c.actor(s, ""))
+	rc, err := s.Store.ReconcileAt(store.NormID(pos[0]), pos[1], *note, c.actor(s, ""), *seen)
 	if err != nil {
 		return err
 	}
