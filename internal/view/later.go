@@ -93,7 +93,7 @@ func (l EntryLater) Lines() []string {
 		out = append(out, fmt.Sprintf("decided in %s by %s: %s", d.ID, d.Author, Clip(d.Body, 200)))
 	}
 	for _, x := range l.About {
-		out = append(out, fmt.Sprintf("%s %s by %s: %s", x.ID, x.Kind, x.Author, Clip(x.Body, 200)))
+		out = append(out, aboutLine(x, 200))
 	}
 	return out
 }
@@ -108,7 +108,7 @@ func ResultLater(st *store.Store, r store.Result, private, withhold bool) []stri
 		if x.ReID != r.ID || (x.Private && !private) || x.Kind == "share" || (withhold && (x.Kind == "hypothesis" || x.Kind == "proposal")) {
 			continue
 		}
-		out = append(out, fmt.Sprintf("%s %s by %s: %s", x.ID, x.Kind, x.Author, Clip(x.Body, 200)))
+		out = append(out, aboutLine(x, 200))
 	}
 	rs, _ := st.Results(r.WorkID)
 	for _, o := range rs {
@@ -123,9 +123,10 @@ func ResultLater(st *store.Store, r store.Result, private, withhold bool) []stri
 // RunSince is what bears on run id now, read from o (built for the reader,
 // with the same withholding as work show): the objective moved, the paths
 // Git lists as changed since it ran, a share, what was recorded about it.
+// The owner's unshared tries are in o only when o was built for the owner.
 func (o *Overview) RunSince(id string) Since {
 	v := Since{Lines: []string{}}
-	for _, x := range o.Executions {
+	for _, x := range append(append([]ExecView{}, o.Executions...), o.Tries...) {
 		if x.ID != id {
 			continue
 		}
@@ -142,7 +143,7 @@ func (o *Overview) RunSince(id string) Since {
 		}
 		for _, n := range x.About {
 			v.About = append(v.About, n)
-			v.Lines = append(v.Lines, fmt.Sprintf("%s %s by %s: %s", n.ID, n.Kind, n.Author, Clip(n.Body, 160)))
+			v.Lines = append(v.Lines, aboutLine(n, 160))
 		}
 	}
 	return v
@@ -275,4 +276,14 @@ func (o *Overview) Has(id string) bool {
 		}
 	}
 	return false
+}
+
+// aboutLine is one entry recorded about an item. A private one says so: it
+// sits beside material that may be handed over, and is not part of it.
+func aboutLine(e store.Entry, n int) string {
+	kind := e.Kind
+	if e.Private {
+		kind = "private " + kind
+	}
+	return fmt.Sprintf("%s %s by %s: %s", e.ID, kind, e.Author, Clip(e.Body, n))
 }

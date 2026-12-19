@@ -573,3 +573,44 @@ func TestNowIsNotSince(t *testing.T) {
 	}
 	mustContain(t, pkg, "N5 (owner, under r2): go with it")
 }
+
+// The owner kept a private try and a note about it (note --re X). Opening X
+// showed neither the note nor a later revision until X was shared: what is
+// recorded about a run was read only from shared runs. The owner now finds
+// both on X before sharing; after sharing, the note is still marked private
+// on X and no participant, package or JSON for them carries it.
+func TestANoteOnAPrivateTryIsFoundFromIt(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	pid := regexp.MustCompile(`\bp-[0-9a-f]{10}\b`).FindString(e.ok(dir, "projects", "--json"))
+	page := func(id string) string {
+		rec := httptest.NewRecorder()
+		web.New(home.Home{Root: e.home}, nil).Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/p/"+pid+"/i/"+id, nil))
+		return html.UnescapeString(rec.Body.String())
+	}
+	e.ok(dir, "run", "--private", "--", "echo", "a")         // X2
+	e.ok(dir, "run", "--", "echo", "b")                      // X3
+	e.ok(dir, "note", "--re", "X2", "zz-doubt-on-x2")        // N4
+	e.ok(dir, "run", "--private", "--", "echo", "unrelated") // X5
+	mustContain(t, e.ok(dir, "show", "X2"), "N4 private note by owner: zz-doubt-on-x2")
+	mustContain(t, e.ok(dir, "show", "X2", "--json"), "zz-doubt-on-x2")
+	mustContain(t, page("X2"), "N4 private note by owner: zz-doubt-on-x2")
+	for _, id := range []string{"X3", "X5"} {
+		if strings.Contains(e.ok(dir, "show", id), "zz-doubt") {
+			t.Fatalf("show %s carries a note about X2", id)
+		}
+	}
+	e.ok(dir, "revise", "--base", "1", "--reason", "r", "o2")
+	mustContain(t, e.ok(dir, "show", "X2"), "the objective is now r2")
+	pkg := e.ok(dir, "handoff", "--to", "agent:r", "--purpose", "review") // A6
+	e.ok(dir, "share", "X2", "-m", "look at this")                        // N7
+	mustContain(t, e.ok(dir, "show", "X2"), "shared by the owner in N7", "N4 private note by owner: zz-doubt-on-x2")
+	mustContain(t, page("X2"), "N4 private note by owner")
+	pkg2 := e.ok(dir, "handoff", "--to", "agent:s")
+	t.Setenv("VHWB_ACTOR", "agent:r")
+	for _, out := range []string{pkg, pkg2, e.ok(dir, "show", "X2"), e.ok(dir, "show", "X2", "--json"), e.ok(dir, "work", "show", "--json"), e.ok(dir, "show", "A6", "--raw")} {
+		if strings.Contains(out, "zz-doubt") {
+			t.Fatalf("a participant was given the owner's note:\n%s", out)
+		}
+	}
+}
