@@ -519,6 +519,11 @@ func short(s string) string {
 type Request struct {
 	WorkID, To, Purpose, Brief, Actor string
 	Budget                            int
+	// ExpectRev, when set, is the objective revision the requester was
+	// looking at when writing the brief. The handoff is refused
+	// (*store.RevisionConflict, no assignment) unless that revision is the
+	// one the package states and is still current when it is published.
+	ExpectRev int
 	// Pause, if set, is called at named points ("loaded", "stored") so a
 	// test can let other writers act at exactly that moment.
 	Pause func(step string)
@@ -604,6 +609,9 @@ func CreateWithManifest(s *workspace.Session, r Request) (store.Assignment, stri
 		}
 		pause("loaded")
 		o := view.Derive(s, f, snap, false) // false: private notes never enter a package
+		if r.ExpectRev != 0 && o.Intent.Rev != r.ExpectRev {
+			return a, "", m, &store.RevisionConflict{Base: r.ExpectRev, Current: o.Intent, What: "assignment"}
+		}
 		a.IntentRev, a.AsOf = o.Intent.Rev, f.AsOf
 		a.CreatedAt = s.Store.Now().UTC().Format(store.TimeFormat)
 		var pkg string
@@ -616,6 +624,11 @@ func CreateWithManifest(s *workspace.Session, r Request) (store.Assignment, stri
 		pause("stored")
 		pub, err := s.Store.PublishAssignment(a)
 		var conflict *store.RevisionConflict
+		if errors.As(err, &conflict) && r.ExpectRev != 0 {
+			// The brief was written against the objective the package states;
+			// rebuilding under the new one would pair them wrongly.
+			return a, "", m, &store.RevisionConflict{Base: r.ExpectRev, Current: conflict.Current, What: "assignment"}
+		}
 		if errors.As(err, &conflict) && try < attempts {
 			continue
 		}

@@ -266,6 +266,14 @@ type Reconciliation struct {
 var Verdicts = []string{"applies", "partial", "evidence-only", "obsolete"}
 
 func (s *Store) Reconcile(resultID, verdict, note, actor string) (Reconciliation, error) {
+	return s.ReconcileAt(resultID, verdict, note, actor, 0)
+}
+
+// ReconcileAt is Reconcile by someone who read the objective at revision
+// expect: a reading is against the current objective, so if another is
+// current when it commits nothing is written (*RevisionConflict). expect 0:
+// against whatever is current.
+func (s *Store) ReconcileAt(resultID, verdict, note, actor string, expect int) (Reconciliation, error) {
 	ok := false
 	for _, v := range Verdicts {
 		ok = ok || v == verdict
@@ -282,6 +290,9 @@ func (s *Store) Reconcile(resultID, verdict, note, actor string) (Reconciliation
 		cur, err := currentIntent(tx, workID)
 		if err != nil {
 			return err
+		}
+		if expect != 0 && expect != cur.Rev {
+			return &RevisionConflict{Base: expect, Current: cur, What: "reading"}
 		}
 		id, err := nextID(tx, "C")
 		if err != nil {

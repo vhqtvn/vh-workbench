@@ -32,9 +32,16 @@ type Intent struct {
 type RevisionConflict struct {
 	Base    int
 	Current Intent
+	// What was being recorded when it was not a revision ("observation",
+	// "reading", "assignment"); empty for a revision.
+	What string
 }
 
 func (e *RevisionConflict) Error() string {
+	if e.What != "" {
+		return fmt.Sprintf("the objective changed: this %s was written against revision %d, and it is now revision %d (by %s at %s). Nothing was recorded; read r%d, then record it again if it still holds",
+			e.What, e.Base, e.Current.Rev, e.Current.Author, e.Current.CreatedAt, e.Current.Rev)
+	}
 	return fmt.Sprintf("objective changed since revision %d: it is now revision %d (by %s at %s). Nothing was written; read the current objective and revise from --base %d",
 		e.Base, e.Current.Rev, e.Current.Author, e.Current.CreatedAt, e.Current.Rev)
 }
@@ -225,6 +232,10 @@ type Entry struct {
 	Ends      string `json:"ends,omitempty"`
 	Body      string `json:"body"`
 	CreatedAt string `json:"created_at"`
+	// ExpectRev, when set, is the objective revision the writer was looking
+	// at. AddEntry refuses (*RevisionConflict) if another is current when it
+	// commits. Not stored: IntentRev records what was current.
+	ExpectRev int `json:"-"`
 }
 
 // AddEntry appends an entry stamped with the objective revision current at
@@ -248,6 +259,9 @@ func (s *Store) AddEntry(e Entry) (Entry, error) {
 		cur, err := currentIntent(tx, e.WorkID)
 		if err != nil {
 			return err
+		}
+		if e.ExpectRev != 0 && e.ExpectRev != cur.Rev {
+			return &RevisionConflict{Base: e.ExpectRev, Current: cur, What: e.Kind}
 		}
 		if err := endsCorrection(tx, e); err != nil {
 			return err
