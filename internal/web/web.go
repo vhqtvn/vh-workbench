@@ -26,6 +26,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/vhqtvn/vh-workbench/internal/handoff"
@@ -46,6 +47,37 @@ type Server struct {
 	Hosts []string
 	token string
 	tmpl  *template.Template
+	// msgs are the outcomes of recent actions, shown on the page an action
+	// redirects to by an id only this process issued: text in a link cannot
+	// pose as one.
+	mu   sync.Mutex
+	msgs map[string]string
+	ids  []string
+}
+
+// remember keeps an outcome to show after a redirect and returns its id.
+func (s *Server) remember(text string) string {
+	b := make([]byte, 9)
+	rand.Read(b)
+	id := hex.EncodeToString(b)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.msgs == nil {
+		s.msgs = map[string]string{}
+	}
+	s.msgs[id] = text
+	s.ids = append(s.ids, id)
+	if len(s.ids) > 256 {
+		delete(s.msgs, s.ids[0])
+		s.ids = s.ids[1:]
+	}
+	return id
+}
+
+func (s *Server) recall(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.msgs[id]
 }
 
 func New(h home.Home, hosts []string) *Server {
@@ -150,7 +182,7 @@ type page struct {
 }
 
 func (s *Server) page(r *http.Request, title string, crumbs ...crumb) page {
-	return page{Base: basePath(r), Title: title, Token: s.token, Flash: r.URL.Query().Get("flash"), Crumbs: crumbs}
+	return page{Base: basePath(r), Title: title, Token: s.token, Flash: s.recall(r.URL.Query().Get("m")), Crumbs: crumbs}
 }
 
 func (s *Server) render(w http.ResponseWriter, name string, data any) {
@@ -241,21 +273,22 @@ func (s *Server) newWork(w http.ResponseWriter, r *http.Request) {
 	defer sess.Close()
 	wk, _, err := sess.Store.CreateWork("", r.PostForm.Get("text"), sess.Config.Owner)
 	if err != nil {
-		redirect(w, r, "./", err)
+		s.redirect(w, r, "./", err)
 		return
 	}
-	redirect(w, r, "p/"+sess.Project.ID+"/w/"+wk.ID, nil)
+	s.redirect(w, r, "p/"+sess.Project.ID+"/w/"+wk.ID, nil)
 }
 
-// redirect answers a POST with a relative redirect, carrying an error as a flash.
-func redirect(w http.ResponseWriter, r *http.Request, to string, err error) {
+// redirect answers a POST with a relative redirect; an error is shown on
+// the page it leads to (by id, see remember).
+func (s *Server) redirect(w http.ResponseWriter, r *http.Request, to string, err error) {
 	base := basePath(r)
 	if to == "./" {
 		to = ""
 	}
 	u := base + to
 	if err != nil {
-		u += "?flash=" + template.URLQueryEscaper(err.Error())
+		u += "?m=" + s.remember(err.Error())
 	}
 	http.Redirect(w, r, u, http.StatusSeeOther)
 }
@@ -336,7 +369,7 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 	seen := 0
 	if revisionBound[action] {
 		if seen, err = strconv.Atoi(f.Get("seen")); err != nil || seen < 1 {
-			redirect(w, r, back, fmt.Errorf("this form did not say which objective it was showing; nothing was recorded. Reload the page and try again"))
+			s.redirect(w, r, back, fmt.Errorf("this form did not say which objective it was showing; nothing was recorded. Reload the page and try again"))
 			return
 		}
 	}
@@ -362,7 +395,7 @@ func (s *Server) act(w http.ResponseWriter, r *http.Request) {
 	default:
 		err = fmt.Errorf("unknown action %q", action)
 	}
-	redirect(w, r, back, err)
+	s.redirect(w, r, back, err)
 }
 
 type fact struct{ K, V string }

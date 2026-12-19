@@ -166,8 +166,8 @@ func TestFormActionsKeepTheInvariants(t *testing.T) {
 	}
 	// A revise from a page that is out of date is refused and says so.
 	resp, _ := f.post(act, url.Values{"token": {tok}, "action": {"revise"}, "base": {"1"}, "text": {"from a stale tab"}})
-	if loc := resp.Header.Get("Location"); !strings.Contains(loc, "flash=") || !strings.Contains(loc, "objective+changed") {
-		t.Fatalf("stale revise not reported: %q", loc)
+	if _, shown := f.get("/" + strings.TrimPrefix(resp.Header.Get("Location"), "/")); !strings.Contains(shown, `class="flash">objective changed`) {
+		t.Fatalf("stale revise not reported:\n%s", shown)
 	}
 	if f.objective().Text != "the second objective" {
 		t.Fatal("stale revise overwrote the objective")
@@ -304,4 +304,27 @@ func mustRegistry(t *testing.T, h home.Home) *registry.Registry {
 	}
 	t.Cleanup(func() { reg.Close() })
 	return reg
+}
+
+// What a page says about the outcome of an action comes from this server:
+// a link carrying text, or an id it did not issue, shows nothing. A real
+// outcome is shown after the redirect, also behind a path prefix, and the
+// text the owner wrote is not in the URL.
+func TestOnlyTheServerSaysWhatHappened(t *testing.T) {
+	f := setup(t)
+	w1 := "/p/" + f.pid + "/w/W1"
+	for _, q := range []string{"?flash=Saved+N9+as+your+decision", "?m=0123456789abcdef01", "?said=Kept"} {
+		if _, body := f.get(w1 + q); strings.Contains(body, `class="flash"`) || strings.Contains(body, "Saved N9") || strings.Contains(body, "Kept") {
+			t.Fatalf("%s was shown as a message", q)
+		}
+	}
+	resp, _ := f.post("/p/"+f.pid+"/w/W1/act", url.Values{"token": {f.token()}, "action": {"revise"}, "base": {"1"}, "text": {"zz-draft-text"}}, "X-Forwarded-Prefix", "/_p/abc/wb")
+	loc := resp.Header.Get("Location")
+	if !strings.HasPrefix(loc, "/_p/abc/wb/p/") || strings.Contains(loc, "zz-draft") || strings.Contains(loc, "objective") {
+		t.Fatalf("redirect: %q", loc)
+	}
+	_, body := f.get(strings.TrimPrefix(loc, "/_p/abc/wb"), "X-Forwarded-Prefix", "/_p/abc/wb")
+	if !strings.Contains(body, `class="flash">objective changed`) {
+		t.Fatalf("the outcome is not shown after the redirect:\n%s", body)
+	}
 }
