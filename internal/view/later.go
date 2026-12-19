@@ -287,3 +287,27 @@ func aboutLine(e store.Entry, n int) string {
 	}
 	return fmt.Sprintf("%s %s by %s: %s", e.ID, kind, e.Author, Clip(e.Body, n))
 }
+
+// RecordedAbout lists the entries recorded --re id on a work item that the
+// reader may see: private ones only for the owner (private), no hypotheses or
+// proposals for an independent participant (withhold), never shares.
+func RecordedAbout(st *store.Store, workID, id string, private, withhold bool) []store.Entry {
+	es, _ := st.Entries(workID)
+	var out []store.Entry
+	for _, x := range es {
+		if x.ReID != id || x.Kind == "share" || (x.Private && !private) || (withhold && (x.Kind == "hypothesis" || x.Kind == "proposal")) {
+			continue
+		}
+		out = append(out, x)
+	}
+	return out
+}
+
+// AboutLines are RecordedAbout as text, one line each.
+func AboutLines(es []store.Entry) []string {
+	var out []string
+	for _, e := range es {
+		out = append(out, aboutLine(e, 200))
+	}
+	return out
+}

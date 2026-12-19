@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"html"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -612,5 +613,53 @@ func TestANoteOnAPrivateTryIsFoundFromIt(t *testing.T) {
 		if strings.Contains(out, "zz-doubt") {
 			t.Fatalf("a participant was given the owner's note:\n%s", out)
 		}
+	}
+}
+
+// A note --re an assignment or an attached file was stored and listed on the
+// work item, but opening the assignment or the file did not show it (CLI
+// text and JSON, web): only runs, results and entries read what was recorded
+// about them. Now every item does; the package handed over is unchanged, a
+// participant sees what was shared and not the owner's note, and an
+// independent reviewer is not given an interpretation through it.
+func TestANoteOnAnAssignmentOrFileIsFoundFromIt(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("p", "o")
+	pid := regexp.MustCompile(`\bp-[0-9a-f]{10}\b`).FindString(e.ok(dir, "projects", "--json"))
+	page := func(id string) string {
+		rec := httptest.NewRecorder()
+		web.New(home.Home{Root: e.home}, nil).Handler().ServeHTTP(rec, httptest.NewRequest("GET", "/p/"+pid+"/i/"+id, nil))
+		return html.UnescapeString(rec.Body.String())
+	}
+	if err := os.WriteFile(filepath.Join(dir, "f.txt"), []byte("data\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	e.ok(dir, "handoff", "--to", "agent:a") // A2
+	e.ok(dir, "attach", "f.txt")            // F3
+	pkgBefore := e.ok(dir, "show", "A2", "--raw")
+	e.ok(dir, "note", "--re", "A2", "zz-note-on-a2")              // N4
+	e.ok(dir, "note", "--re", "F3", "zz-note-on-f3")              // N5
+	e.ok(dir, "add", "observation", "--re", "A2", "zz-obs-on-a2") // N6
+	t.Setenv("VHWB_ACTOR", "agent:x")
+	e.ok(dir, "add", "hypothesis", "--re", "F3", "zz-hyp-on-f3") // N7
+	t.Setenv("VHWB_ACTOR", "")
+	for id, want := range map[string][]string{"A2": {"N4 private note by owner: zz-note-on-a2", "N6 observation by owner: zz-obs-on-a2"}, "F3": {"N5 private note by owner: zz-note-on-f3", "N7 hypothesis by agent:x: zz-hyp-on-f3"}} {
+		mustContain(t, e.ok(dir, "show", id), want...)
+		mustContain(t, page(id), want...)
+		mustContain(t, e.ok(dir, "show", id, "--json"), "zz-note-on-"+strings.ToLower(id))
+	}
+	if after := e.ok(dir, "show", "A2", "--raw"); after != pkgBefore {
+		t.Fatal("the package handed over changed")
+	}
+	t.Setenv("VHWB_ACTOR", "agent:a")
+	out := e.ok(dir, "show", "A2") + e.ok(dir, "show", "A2", "--json") + e.ok(dir, "show", "F3") + e.ok(dir, "show", "F3", "--json")
+	if strings.Contains(out, "zz-note") || !strings.Contains(out, "zz-obs-on-a2") {
+		t.Fatalf("participant:\n%s", out)
+	}
+	t.Setenv("VHWB_ACTOR", "")
+	e.ok(dir, "handoff", "--to", "agent:r", "--purpose", "review") // A8
+	t.Setenv("VHWB_ACTOR", "agent:r")
+	if out := e.ok(dir, "show", "F3") + e.ok(dir, "show", "F3", "--json"); strings.Contains(out, "zz-hyp") || strings.Contains(out, "zz-note") {
+		t.Fatalf("independent reviewer:\n%s", out)
 	}
 }

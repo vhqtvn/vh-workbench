@@ -687,6 +687,10 @@ func showItem(c *ctx, args []string) error {
 		// The package is what was handed over and stays so; what was recorded
 		// since goes next to it.
 		since := view.AssignmentSince(s.Store, a)
+		actor := c.actor(s, "")
+		_, indep := independentOn(s, actor, a.WorkID)
+		since.About = view.RecordedAbout(s.Store, a.WorkID, a.ID, actor == s.Config.Owner, indep)
+		since.Lines = append(since.Lines, view.AboutLines(since.About)...)
 		return c.emit(map[string]any{"assignment": a, "package": string(b), "since": since}, func(w io.Writer) {
 			fmt.Fprintf(w, "%s -> %s  %s  objective r%d  source %s  [%s]  by %s at %s\n", a.ID, a.Participant, a.Purpose, a.IntentRev, a.Source.Short(), a.Status, a.CreatedBy, a.CreatedAt)
 			for _, l := range since.Lines {
@@ -860,8 +864,14 @@ func showItem(c *ctx, args []string) error {
 			_, err = c.out.Write(content)
 			return err
 		}
-		return c.emit(map[string]any{"resource": r, "state": state, "attached_in": elsewhere}, func(w io.Writer) {
+		actor := c.actor(s, "")
+		_, indep := independentOn(s, actor, r.WorkID)
+		about := view.RecordedAbout(s.Store, r.WorkID, r.ID, actor == s.Config.Owner, indep)
+		return c.emit(map[string]any{"resource": r, "state": state, "attached_in": elsewhere, "recorded_about": about}, func(w io.Writer) {
 			fmt.Fprintf(w, "%s  %s %s  [%s]  %s\n  added by %s at %s, source then %s\n  sha256 %s (%d bytes)\n", r.ID, r.Kind, r.Ref, state, r.Label, r.AddedBy, r.CreatedAt, r.Source.Short(), r.SHA256, r.Size)
+			for _, l := range view.AboutLines(about) {
+				fmt.Fprintf(w, "  since: %s\n", l)
+			}
 			if elsewhere != "" {
 				if state == "ok" {
 					fmt.Fprintf(w, "  attached in %s, another checkout; the file at that path here holds the same bytes\n", elsewhere)

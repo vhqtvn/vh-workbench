@@ -484,6 +484,9 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		for _, l := range as.Now {
 			add("now", l)
 		}
+		for _, l := range view.AboutLines(view.RecordedAbout(sess.Store, a.WorkID, a.ID, true, false)) {
+			add("since then", l)
+		}
 		text("The package that was handed over")
 	case 'R':
 		res, err := sess.Store.Result(id)
@@ -557,6 +560,9 @@ func (s *Server) item(w http.ResponseWriter, r *http.Request) {
 		add("state", state)
 		add("sha256 when attached", res.SHA256)
 		add("added", res.CreatedAt+" by "+res.AddedBy+", source then "+res.Source.Short())
+		for _, l := range view.AboutLines(view.RecordedAbout(sess.Store, res.WorkID, res.ID, true, false)) {
+			add("since then", l)
+		}
 		switch {
 		case res.Kind == "url":
 		case state == "missing":
