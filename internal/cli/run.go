@@ -672,6 +672,7 @@ func showItem(c *ctx, args []string) error {
 		if mine, ok := independentOn(s, c.actor(s, ""), a.WorkID); ok && a.ID != mine.ID {
 			return withheldErr(id, mine)
 		}
+		a.Source = c.scopeSource(s, a.Participant, a.Source)
 		sha, what := a.PackageSHA, "context package"
 		if *patch {
 			sha, what = a.PatchSHA, "uncommitted-changes patch"

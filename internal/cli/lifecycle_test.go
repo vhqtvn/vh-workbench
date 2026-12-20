@@ -88,7 +88,7 @@ func TestDirtyWorkingTreeIsPartOfSourceIdentity(t *testing.T) {
 	// Uncommitted changes go with an assignment only when the sender
 	// chooses them, after a preview, by digest.
 	pre := e.js(dir, "handoff", "--to", "agent:a", "--include", "data.txt", "--include", "untracked.txt")
-	tok := str(pre, "digest")[:16]
+	tok := str(pre, "token")[:16]
 	a := e.js(dir, "handoff", "--to", "agent:a", "--include", "data.txt", "--include", "untracked.txt", "--parcel", tok)
 	src := at(a, "assignment", "source")
 	if at(src, "dirty") != true || num(src, "untracked") != 1 || str(src, "dirty_hash") == "" {
@@ -100,7 +100,7 @@ func TestDirtyWorkingTreeIsPartOfSourceIdentity(t *testing.T) {
 	// Same commit, different uncommitted content => different identity.
 	write(t, filepath.Join(dir, "untracked.txt"), "two\n")
 	pre = e.js(dir, "handoff", "--to", "agent:b", "--include", ".")
-	b := e.js(dir, "handoff", "--to", "agent:b", "--include", ".", "--parcel", str(pre, "digest")[:16])
+	b := e.js(dir, "handoff", "--to", "agent:b", "--include", ".", "--parcel", str(pre, "token")[:16])
 	if str(b, "assignment", "source", "head") != str(src, "head") {
 		t.Fatal("commit changed unexpectedly")
 	}

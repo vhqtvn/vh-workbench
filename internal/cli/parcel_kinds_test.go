@@ -41,7 +41,7 @@ func TestAParcelCarriesEveryKindOfChange(t *testing.T) {
 	for _, c := range chosen {
 		args = append(args, "--include", c)
 	}
-	tok := str(e.js(dir, args...), "digest")[:16]
+	tok := str(e.js(dir, args...), "token")[:16]
 	a := e.js(dir, append(args, "--parcel", tok)...)
 	id := str(a, "assignment", "id")
 	patch := e.ok(dir, "show", id, "--patch")
@@ -69,7 +69,7 @@ func TestAParcelCarriesEveryKindOfChange(t *testing.T) {
 		t.Errorf("run.sh lost its executable bit")
 	}
 	t.Setenv("VHWB_ACTOR", "agent:r")
-	if c := e.js(clone, "check", id); str(c, "source_relation") != "same" {
+	if c := e.js(clone, "check", id); str(c, "source_relation") != "same" || len(list(c, "files_changed_since_handoff")) != 0 || at(c, "files_changed_known") != true {
 		t.Fatalf("the clone with the patch is not the assignment's source: %v", c)
 	}
 }

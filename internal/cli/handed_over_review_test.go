@@ -16,7 +16,7 @@ func handOver(e *env, dir, to, purpose string, files ...string) string {
 	for _, f := range files {
 		args = append(args, "--include", f)
 	}
-	return str(e.js(dir, append(args, "--parcel", str(e.js(dir, args...), "digest"))...), "package")
+	return str(e.js(dir, append(args, "--parcel", str(e.js(dir, args...), "token"))...), "package")
 }
 
 // A debug package carries the tail of each failed run's output. A run made
@@ -42,7 +42,7 @@ func TestAKeptChangeDoesNotArriveInAFailedRunsOutputTail(t *testing.T) {
 	}
 	// The sender is told the record itself stays readable.
 	args := []string{"handoff", "W1", "--to", "agent:other", "--purpose", "debug", "--include", "case.sh"}
-	_, errb, _ := e.run(dir, append(args, "--parcel", str(e.js(dir, args...), "digest"))...)
+	_, errb, _ := e.run(dir, append(args, "--parcel", str(e.js(dir, args...), "token"))...)
 	mustContain(t, errb, "X3 ran with uncommitted changes that are not handed over", "agent:other can read each run's recorded output (vhwb show X3)")
 }
 

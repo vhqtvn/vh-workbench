@@ -340,6 +340,14 @@ func Load(st *store.Store, workID string) (*Facts, error) {
 // that tree.
 func (o *Overview) ScopeSources(reader string) {
 	o.Source = o.Source.WithoutFiles()
+	// An assignment's source names the files handed over with it (before
+	// the sender chose files: every uncommitted path of their tree); only
+	// its participant reads them.
+	for i := range o.Assignments {
+		if o.Assignments[i].Participant != reader {
+			o.Assignments[i].Source = o.Assignments[i].Source.WithoutFiles()
+		}
+	}
 	for i := range o.Results {
 		if o.Results[i].Author != reader {
 			o.Results[i].Source = o.Results[i].Source.WithoutFiles()

@@ -95,8 +95,15 @@ chooses files (**choice**, changed from keeping the whole tracked diff: a
 sender with a local fix or a private draft could not give the case without
 also giving the fix). `handoff --include PATH` previews the exact patch of
 the chosen files — whole files, new ones included — and creates nothing; the
-same command with `--parcel DIGEST` stores that patch as an artifact (`vhwb
-show A --patch`) only if it is still byte for byte the preview. The
+command it prints, with `--parcel TOKEN`, stores that patch as an artifact
+(`vhwb show A --patch`) only if it is still byte for byte the preview. The
+token is a digest of everything the preview showed — the patch, the commit
+it applies to, the work item, the objective revision, the receiver, the
+purpose and the brief — and is used once; confirming the files cannot pair
+them with another commit, objective or brief. What a patch cannot reproduce
+is refused before anything is made: a path with a control character, a
+file Git converts when storing it (line endings, filters), an empty patch
+(a nested repository). Naming a symlink hands over the link. The
 assignment's source is then the commit plus the chosen files, which is what a
 receiver has after `git apply` on that commit; the sender's other uncommitted
 paths are not recorded in it and the package says only that some were kept.

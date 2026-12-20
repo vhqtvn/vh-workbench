@@ -35,12 +35,12 @@ func TestHandoffSendsOnlyTheChosenFiles(t *testing.T) {
 	if n := len(list(e.js(dir, "work", "show"), "assignments")); n != 1 {
 		t.Fatalf("a preview made an assignment (%d)", n)
 	}
-	tok := str(e.js(dir, "handoff", "--to", "agent:r", "--purpose", "debug", "--include", "case_test.txt"), "digest")[:16]
+	tok := str(e.js(dir, "handoff", "--to", "agent:r", "--purpose", "debug", "--include", "case_test.txt"), "token")[:16]
 
 	// Changed between preview and send: refused, and the file is named.
 	write(t, filepath.Join(dir, "case_test.txt"), "regression: position lost at 92\n")
 	errb = e.fails(3, dir, "handoff", "--to", "agent:r", "--purpose", "debug", "--include", "case_test.txt", "--parcel", tok)
-	mustContain(t, errb, "nothing was handed over", "changed since the preview: case_test.txt")
+	mustContain(t, errb, "nothing was handed over", "changed since the preview: the files: case_test.txt")
 	write(t, filepath.Join(dir, "case_test.txt"), "regression: position lost at 91\n")
 	e.ok(dir, "handoff", "--to", "agent:r", "--purpose", "debug", "--include", "case_test.txt", "--parcel", tok) // A3
 

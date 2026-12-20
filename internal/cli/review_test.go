@@ -100,7 +100,7 @@ func TestReviewDoctorChecksPatchesAndJSONSaysOutputIsUnusable(t *testing.T) {
 	dir := e.project("p", "objective")
 	write(t, filepath.Join(dir, "data.txt"), "dirty\n")
 	pre := e.js(dir, "handoff", "--to", "agent:a", "--include", "data.txt")
-	a := e.js(dir, "handoff", "--to", "agent:a", "--include", "data.txt", "--parcel", str(pre, "digest")[:16])
+	a := e.js(dir, "handoff", "--to", "agent:a", "--include", "data.txt", "--parcel", str(pre, "token")[:16])
 	patch := str(a, "assignment", "patch_sha")
 	if patch == "" {
 		t.Fatal("no patch kept")

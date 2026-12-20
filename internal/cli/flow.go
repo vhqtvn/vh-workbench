@@ -1,6 +1,9 @@
 package cli
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -26,7 +29,7 @@ func cmdHandoff(c *ctx, args []string) error {
 	seen := fs.Int("seen", 0, "the objective revision the brief was written against: if the package would state another, no assignment is made")
 	var include multiFlag
 	fs.Var(&include, "include", "hand over the uncommitted change of this file (or of every changed file under this directory) as well; repeatable. Without --parcel this only previews: nothing is created")
-	parcelTok := fs.String("parcel", "", "with --include: the digest the preview printed; the handoff is made only if the chosen files are still exactly what you previewed")
+	parcelTok := fs.String("parcel", "", "with --include: the token the preview printed; the handoff is made only if the files, their commit, the work item, objective revision, receiver, purpose and brief are still what you previewed, and only once")
 	pos, _, err := c.parse(args)
 	if err != nil {
 		return err
@@ -53,6 +56,7 @@ func cmdHandoff(c *ctx, args []string) error {
 	now := s.Snapshot()
 	c.warnContinuity(s, now)
 	var parcel *gitx.Parcel
+	var bound *binding
 	if len(include) == 0 && *parcelTok != "" {
 		return usageErr("--parcel confirms a preview of --include; pass the same --include paths")
 	}
@@ -75,15 +79,29 @@ func cmdHandoff(c *ctx, args []string) error {
 				again = append(again, "--seen", strconv.Itoa(in.Rev))
 			}
 		}
-		p, preview, err := c.parcel(s, now, include, *parcelTok, again)
+		b := binding{Work: id, To: strings.Join(strings.Fields(*to), " "), Purpose: *purpose, Brief: *brief}
+		if in, err := s.Store.CurrentIntent(id); err == nil {
+			b.Rev = in.Rev
+		}
+		if *seen != 0 {
+			b.Rev = *seen
+		}
+		p, preview, err := c.parcel(s, now, include, *parcelTok, again, &b)
 		if err != nil || preview {
 			return err
 		}
 		parcel = &p
+		bound = &b
+		// The objective the preview was made under is the one the
+		// assignment must state, whatever lands in between.
+		*seen = b.Rev
 	}
 	a, pkg, man, err := handoff.CreateWithManifest(s, handoff.Request{WorkID: id, To: *to, Purpose: *purpose, Brief: *brief, Budget: *budget, Actor: c.actor(s, ""), ExpectRev: *seen, Parcel: parcel})
 	if err != nil {
 		return err
+	}
+	if bound != nil {
+		bound.markUsed(s, a.ID)
 	}
 	kept := keptBack(now, parcel)
 	withKept := []string{}
@@ -136,10 +154,87 @@ func cmdHandoff(c *ctx, args []string) error {
 	})
 }
 
-// parcel resolves --include to a parcel. Without a digest it prints the
+// binding is what a confirmation stands for: the files previewed, on the
+// commit they were previewed on, for this work item, objective revision,
+// receiver, purpose and brief. The token the preview prints is a digest of
+// all of it, so confirming the files cannot pair them with another commit,
+// work item, objective, receiver or brief; each token is used once.
+type binding struct {
+	Head     string `json:"head"`
+	Work     string `json:"work"`
+	Rev      int    `json:"rev"`
+	To       string `json:"to"`
+	Purpose  string `json:"purpose"`
+	Brief    string `json:"-"`
+	BriefSHA string `json:"brief_sha256"`
+	Files    string `json:"files"` // the parcel header: paths and fingerprints, no content
+	Patch    string `json:"patch_sha256"`
+	Used     string `json:"used_by,omitempty"`
+	token    string
+	dir      string
+}
+
+func (b *binding) seal(s *workspace.Session, head string, p gitx.Parcel) {
+	b.Head, b.Patch, b.Files = head, p.Digest, string(gitx.HeaderOf(p.Bytes))
+	sum := sha256.Sum256([]byte(b.Brief))
+	b.BriefSHA = hex.EncodeToString(sum[:])
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00%d\x00%s\x00%s\x00%s\x00%s", b.Head, b.Work, b.Rev, b.To, b.Purpose, b.BriefSHA, b.Patch)
+	b.token = hex.EncodeToString(h.Sum(nil))[:16]
+	b.dir = filepath.Join(filepath.Dir(s.Artifacts.Dir), "previews")
+}
+
+func (b *binding) save() {
+	if os.MkdirAll(b.dir, 0o700) != nil {
+		return
+	}
+	if j, err := json.Marshal(b); err == nil {
+		os.WriteFile(filepath.Join(b.dir, b.token), j, 0o600)
+	}
+}
+
+func (b *binding) markUsed(s *workspace.Session, id string) {
+	b.Used = id
+	b.save()
+}
+
+// differs says, for a token that does not match, what is no longer as the
+// preview had it.
+func (b *binding) differs(old binding, p gitx.Parcel) []string {
+	var d []string
+	if old.Head != b.Head {
+		d = append(d, fmt.Sprintf("the commit (previewed on %s, now %s)", short(old.Head), short(b.Head)))
+	}
+	if old.Work != b.Work {
+		d = append(d, fmt.Sprintf("the work item (previewed for %s, now %s)", old.Work, b.Work))
+	}
+	if old.Rev != b.Rev {
+		d = append(d, fmt.Sprintf("the objective (previewed under r%d, now r%d)", old.Rev, b.Rev))
+	}
+	if old.To != b.To {
+		d = append(d, "the receiver ("+view.LineSafe(old.To)+" in the preview)")
+	}
+	if old.Purpose != b.Purpose {
+		d = append(d, "the purpose ("+view.LineSafe(old.Purpose)+" in the preview)")
+	}
+	if old.BriefSHA != b.BriefSHA {
+		d = append(d, "the brief")
+	}
+	if old.Patch != b.Patch {
+		if f := gitx.Differ(gitx.Parcel{Files: gitx.ParcelHeader([]byte(old.Files))}, p); len(f) > 0 {
+			d = append(d, "the files: "+clipList(f, 8))
+		} else {
+			d = append(d, "the files")
+		}
+	}
+	return d
+}
+
+// parcel resolves --include to a parcel. Without a token it prints the
 // preview and reports preview=true: nothing is created. With one, the
-// parcel is rebuilt now and must be byte for byte what was previewed.
-func (c *ctx) parcel(s *workspace.Session, now gitx.Snapshot, include []string, tok string, again []string) (gitx.Parcel, bool, error) {
+// parcel and everything it is bound to are rebuilt now and must be what
+// was previewed.
+func (c *ctx) parcel(s *workspace.Session, now gitx.Snapshot, include []string, tok string, again []string, b *binding) (gitx.Parcel, bool, error) {
 	if !now.Git {
 		return gitx.Parcel{}, false, usageErr("--include hands over uncommitted changes of a Git working tree; this workspace is not one")
 	}
@@ -157,18 +252,14 @@ func (c *ctx) parcel(s *workspace.Session, now gitx.Snapshot, include []string, 
 	}
 	p, err := gitx.MakeParcel(now.Root, files)
 	if err != nil {
-		return gitx.Parcel{}, false, err
+		return gitx.Parcel{}, false, usageErr("nothing was handed over: %v", err)
 	}
-	// Its header (paths and content fingerprints, no content) is kept so a
-	// later confirmation can say which file changed since.
-	prev := filepath.Join(filepath.Dir(s.Artifacts.Dir), "previews")
-	if os.MkdirAll(prev, 0o700) == nil {
-		os.WriteFile(filepath.Join(prev, p.Digest[:16]), gitx.HeaderOf(p.Bytes), 0o600)
-	}
+	b.seal(s, now.Head, p)
 	if tok == "" {
+		b.save()
 		kept := keptBack(now, &p)
-		confirm := append(again, "--parcel", p.Digest[:16])
-		return p, true, c.emit(map[string]any{"preview": true, "created": false, "files": p.Files, "digest": p.Digest, "patch": string(p.Bytes), "kept_back": kept, "confirm": confirm}, func(w io.Writer) {
+		confirm := append(again, "--parcel", b.token)
+		return p, true, c.emit(map[string]any{"preview": true, "created": false, "files": p.Files, "digest": p.Digest, "token": b.token, "binds": b, "patch": string(p.Bytes), "kept_back": kept, "confirm": confirm}, func(w io.Writer) {
 			w.Write(p.Bytes)
 			fmt.Fprintf(w, "\n-- PREVIEW: nothing was created. Only these %d file(s) would be handed over, whole, as shown above:\n", len(p.Files))
 			for _, f := range p.Files {
@@ -177,28 +268,59 @@ func (c *ctx) parcel(s *workspace.Session, now gitx.Snapshot, include []string, 
 			if len(kept) > 0 {
 				fmt.Fprintf(w, "   Kept with you: %d other uncommitted file(s): %s\n", len(kept), clipList(kept, 8))
 			}
-			fmt.Fprintf(w, "   To hand over exactly these files with this command's work item, objective revision, receiver and brief:\n     %s\n", view.QuoteArgv(confirm))
+			fmt.Fprintf(w, "   On commit %s, for %s under objective r%d, to %s (%s)%s.\n", short(b.Head), b.Work, b.Rev, view.LineSafe(b.To), view.LineSafe(b.Purpose), briefNote(b.Brief))
+			if line, ok := shellLine(confirm); ok {
+				fmt.Fprintf(w, "   To hand over exactly this (token %s confirms all of the above, once):\n     %s\n", b.token, line)
+			} else {
+				fmt.Fprintf(w, "   To hand over exactly this, run the same command with --parcel %s (it confirms all of the above, once). The brief has control characters, so no line to paste is printed; --json gives the command as a list.\n", b.token)
+			}
 		})
 	}
-	if len(tok) < 12 {
-		return p, false, usageErr("--parcel takes the digest the preview printed (16 characters)")
-	}
-	if strings.HasPrefix(p.Digest, strings.ToLower(tok)) {
+	tok = strings.ToLower(tok)
+	if tok == b.token {
+		var old binding
+		if j, err := os.ReadFile(filepath.Join(b.dir, b.token)); err == nil && json.Unmarshal(j, &old) == nil && old.Used != "" {
+			return p, false, &exitError{3, fmt.Errorf("nothing was handed over: this preview was already handed over as %s. To hand it over again, preview again", old.Used)}
+		}
 		return p, false, nil
 	}
-	what := "the chosen files are not what the preview showed"
-	tok = strings.ToLower(tok)
-	if len(tok) > 16 {
-		tok = tok[:16]
-	}
-	if b, err := os.ReadFile(filepath.Join(filepath.Dir(s.Artifacts.Dir), "previews", filepath.Base(tok))); err == nil {
-		if d := gitx.Differ(gitx.Parcel{Files: gitx.ParcelHeader(b)}, p); len(d) > 0 {
-			what = "changed since the preview: " + clipList(d, 8)
+	what := "that token is not one this workbench previewed"
+	if len(tok) == 16 && strings.Trim(tok, "0123456789abcdef") == "" {
+		if j, err := os.ReadFile(filepath.Join(b.dir, tok)); err == nil {
+			var old binding
+			if json.Unmarshal(j, &old) == nil {
+				if d := b.differs(old, p); len(d) > 0 {
+					what = "changed since the preview: " + strings.Join(d, "; ")
+				}
+			}
 		}
-	} else {
-		what += " (that digest is not one this workbench previewed)"
 	}
-	return p, false, &exitError{3, fmt.Errorf("nothing was handed over: %s. Preview again (the same command without --parcel), look, then confirm the new digest", what)}
+	return p, false, &exitError{3, fmt.Errorf("nothing was handed over: %s. Preview again (the same command without --parcel), look, then confirm the new token", what)}
+}
+
+func briefNote(brief string) string {
+	if strings.TrimSpace(brief) == "" {
+		return ", no brief"
+	}
+	return ", with the brief given"
+}
+
+// shellLine quotes argv for a POSIX shell: single quotes, which nothing
+// inside expands. A control character other than a newline or a tab makes
+// no line (ok=false): a terminal could act on it.
+func shellLine(argv []string) (string, bool) {
+	q := make([]string, len(argv))
+	for i, a := range argv {
+		if strings.IndexFunc(a, func(r rune) bool { return (r < 0x20 && r != '\n' && r != '\t') || r == 0x7f }) >= 0 {
+			return "", false
+		}
+		if a != "" && strings.Trim(a, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./:=,@+") == "" {
+			q[i] = a
+			continue
+		}
+		q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	return strings.Join(q, " "), true
 }
 
 // keptBack lists the uncommitted paths of the sender's tree that are not in
@@ -230,10 +352,10 @@ func rootRel(root, cwd, p string) string {
 	if !filepath.IsAbs(p) {
 		p = filepath.Join(cwd, p)
 	}
-	if r, err := filepath.EvalSymlinks(p); err == nil {
-		p = r
-	} else if d, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
-		p = filepath.Join(d, filepath.Base(p)) // a deleted file
+	// The directory is resolved, never the name itself: naming a symlink
+	// means the link, not what it points at.
+	if d, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+		p = filepath.Join(d, filepath.Base(p))
 	}
 	rr := root
 	if r, err := filepath.EvalSymlinks(root); err == nil {
@@ -386,6 +508,7 @@ func cmdCheck(c *ctx, args []string) error {
 	if err != nil {
 		return err
 	}
+	a.Source = c.scopeSource(s, a.Participant, a.Source)
 	r, err := buildCheck(s, a)
 	if err != nil {
 		return err

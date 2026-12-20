@@ -56,7 +56,7 @@ func TestRunsInAPackageAreToldAgainstWhatIsHandedOver(t *testing.T) {
 	write(t, filepath.Join(dir, "data.txt"), "fixed\nNOT-FOR-THE-PACKAGE\n")
 	run(dir, 0) // X3: also the kept change
 	args := []string{"handoff", "W1", "--to", "agent:next", "--budget", "100000", "--include", "case.sh"}
-	digest := str(e.js(dir, args...), "digest")
+	digest := str(e.js(dir, args...), "token")
 	sent := e.js(dir, append(args, "--parcel", digest)...)
 	id, pkg := str(sent, "assignment", "id"), str(sent, "package")
 	patch := e.ok(dir, "show", id, "--patch")
@@ -73,8 +73,8 @@ func TestRunsInAPackageAreToldAgainstWhatIsHandedOver(t *testing.T) {
 		t.Fatalf("applying the patch: %v: %s", err, b)
 	}
 	t.Setenv("VHWB_ACTOR", "agent:next")
-	if s := str(e.js(recv, "check", id), "source_relation"); s != "same" {
-		t.Fatalf("receiver after applying the patch: source_relation=%q", s)
+	if c := e.js(recv, "check", id); str(c, "source_relation") != "same" || len(list(c, "files_changed_since_handoff")) != 0 || at(c, "files_changed_known") != true {
+		t.Fatalf("receiver after applying the patch: %v", c)
 	}
 	if b, _ := os.ReadFile(filepath.Join(recv, "data.txt")); string(b) != "alpha\nbeta\n" {
 		t.Fatalf("receiver's data.txt: %q", b)
@@ -107,7 +107,7 @@ func TestRunsInAPackageAreToldAgainstWhatIsHandedOver(t *testing.T) {
 	git(t, dir, "add", "other.txt")
 	git(t, dir, "commit", "-q", "-m", "other")
 	again := []string{"handoff", "W1", "--to", "agent:c", "--budget", "100000", "--include", "case.sh"}
-	later := str(e.js(dir, append(again, "--parcel", str(e.js(dir, again...), "digest"))...), "package")
+	later := str(e.js(dir, append(again, "--parcel", str(e.js(dir, again...), "token"))...), "package")
 	if l := runLines(t, later, "X2")["X2"]; kindOf(t, l) != onOther {
 		t.Errorf("X2 ran on an earlier commit, yet:\n%s", l)
 	}
@@ -125,7 +125,7 @@ func TestAKeptNoteThatChangesNothingIsNotSetBesideTheCase(t *testing.T) {
 	write(t, filepath.Join(dir, "NOTES.txt"), "PRIVATE-NOTE\n")
 	e.run(dir, "run", "--", "sh", "case.sh") // X3
 	args := []string{"handoff", "W1", "--to", "agent:next", "--include", "case.sh"}
-	pkg := str(e.js(dir, append(args, "--parcel", str(e.js(dir, args...), "digest"))...), "package")
+	pkg := str(e.js(dir, append(args, "--parcel", str(e.js(dir, args...), "token"))...), "package")
 	lines := runLines(t, pkg, "X2", "X3")
 	if kindOf(t, lines["X2"]) != onGiven || kindOf(t, lines["X3"]) != keptOnly || strings.Contains(lines["X3"], "the same command on") {
 		t.Errorf("X2:\n%s\nX3:\n%s", lines["X2"], lines["X3"])
@@ -142,7 +142,7 @@ func TestARunWithARenameHandedOverIsOnTheSourceHandedOver(t *testing.T) {
 	write(t, filepath.Join(dir, "case.sh"), "test -f moved.txt\n")
 	e.run(dir, "run", "--", "sh", "case.sh") // X2
 	args := []string{"handoff", "W1", "--to", "agent:next", "--include", "data.txt", "--include", "moved.txt", "--include", "case.sh"}
-	pkg := str(e.js(dir, append(args, "--parcel", str(e.js(dir, args...), "digest"))...), "package")
+	pkg := str(e.js(dir, append(args, "--parcel", str(e.js(dir, args...), "token"))...), "package")
 	if l := runLines(t, pkg, "X2")["X2"]; kindOf(t, l) != onGiven {
 		t.Errorf("X2 ran on exactly what was handed over, yet:\n%s", l)
 	}

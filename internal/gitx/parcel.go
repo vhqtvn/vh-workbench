@@ -6,8 +6,10 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -37,6 +39,12 @@ const MaxParcel = 4 << 20
 
 // ErrNotChanged: a named path has no uncommitted change.
 var ErrNotChanged = errors.New("has no uncommitted change")
+
+// ErrCannotCarry: a chosen file whose working-tree state a patch would not
+// reproduce. Said before anything is handed over, never after.
+var ErrCannotCarry = errors.New("cannot be handed over")
+
+func isCtl(r rune) bool { return r < 0x20 || r == 0x7f }
 
 // Dirty lists the uncommitted paths of the working tree at root with their
 // porcelain status, sorted. A rename is listed under its new path.
@@ -78,6 +86,9 @@ func Choose(dirty map[string]string, names []string) ([]string, error) {
 			}
 			continue
 		}
+		if strings.IndexFunc(n, isCtl) >= 0 {
+			return nil, fmt.Errorf("a path with a control character (such as a line break) %w as a patch; rename it or commit it", ErrCannotCarry)
+		}
 		hit := false
 		for p := range dirty {
 			if p == n || strings.HasPrefix(p, n+"/") {
@@ -90,6 +101,9 @@ func Choose(dirty map[string]string, names []string) ([]string, error) {
 	}
 	out := make([]string, 0, len(set))
 	for p := range set {
+		if strings.IndexFunc(p, isCtl) >= 0 {
+			return nil, fmt.Errorf("%q: a path with a control character (such as a line break) %w as a patch; rename it or commit it", p, ErrCannotCarry)
+		}
 		out = append(out, p)
 	}
 	sort.Strings(out)
@@ -135,6 +149,12 @@ func MakeParcel(root string, files []string) (Parcel, error) {
 		if err != nil {
 			return Parcel{}, fmt.Errorf("%s: %w", f, err)
 		}
+		if len(d) == 0 {
+			return Parcel{}, fmt.Errorf("%s %w: a patch of it is empty (a nested repository, or a change git does not show as a diff); commit it or leave it out", f, ErrCannotCarry)
+		}
+		if err := asStored(root, f); err != nil {
+			return Parcel{}, err
+		}
 		buf.Write(d)
 		pf[i].Size = len(d)
 		if buf.Len() > MaxParcel {
@@ -148,6 +168,25 @@ func MakeParcel(root string, files []string) (Parcel, error) {
 // noIndex is the diff that creates path from nothing (git exits 1 when
 // there is a difference, which is the normal case here).
 func noIndex(root, p string) ([]byte, error) {
+	if fi, err := os.Lstat(filepath.Join(root, p)); err == nil && fi.Mode()&os.ModeSymlink != 0 {
+		// A new symlink is the link itself, whatever it points at (git diff
+		// --no-index follows a link to a directory and shows nothing).
+		target, err := os.Readlink(filepath.Join(root, p))
+		if err != nil {
+			return nil, err
+		}
+		if strings.IndexFunc(target, isCtl) >= 0 {
+			return nil, fmt.Errorf("%s %w: its target has a control character", p, ErrCannotCarry)
+		}
+		cmd := exec.Command("git", "--no-optional-locks", "hash-object", "--stdin")
+		cmd.Dir, cmd.Stdin = root, strings.NewReader(target)
+		h, err := cmd.Output()
+		if err != nil {
+			return nil, fmt.Errorf("git hash-object: %w", err)
+		}
+		q := "a/" + p
+		return []byte(fmt.Sprintf("diff --git %s b/%s\nnew file mode 120000\nindex 0000000..%s\n--- /dev/null\n+++ b/%s\n@@ -0,0 +1 @@\n+%s\n\\ No newline at end of file\n", q, p, strings.TrimSpace(string(h))[:7], p, target)), nil
+	}
 	cmd := exec.Command("git", "--no-optional-locks", "diff", "--no-index", "--binary", "--no-ext-diff", "--", "/dev/null", p)
 	cmd.Dir = root
 	var out, errb bytes.Buffer
@@ -247,4 +286,23 @@ func HeaderOf(b []byte) []byte {
 		out = append(out, l)
 	}
 	return []byte(strings.Join(out, "\n") + "\n")
+}
+
+// asStored refuses a file Git converts when it stores it (line endings,
+// clean filters, working-tree encodings): its patch would give the receiver
+// the converted bytes, not the ones in the sender's tree.
+func asStored(root, f string) error {
+	fi, err := os.Lstat(filepath.Join(root, f))
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil // deleted, or a symlink: no conversion applies
+	}
+	raw, err1 := run(root, "hash-object", "--no-filters", "--", f)
+	cooked, err2 := run(root, "hash-object", "--", f)
+	if err1 != nil || err2 != nil {
+		return fmt.Errorf("%s: cannot tell whether git converts it: %v %v", f, err1, err2)
+	}
+	if strings.TrimSpace(raw) != strings.TrimSpace(cooked) {
+		return fmt.Errorf("%s %w: git converts it when storing it (line endings, a filter or an encoding set in .gitattributes), so a patch would not give the bytes in your tree; commit it, or normalise it first", f, ErrCannotCarry)
+	}
+	return nil
 }
