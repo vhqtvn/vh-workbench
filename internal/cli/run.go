@@ -365,7 +365,10 @@ func cmdRun(c *ctx, args []string) error {
 		// Never started: that is known, so record it rather than leaving it open.
 		fmt.Fprintf(capw, "vhwb: could not start %q: %v\n", argv[0], err)
 		fmt.Fprintf(c.errw, "vhwb: could not start %q: %v\n", argv[0], err)
-		exit = 127
+		exit = 127 // not found, as a shell says it
+		if errors.Is(err, os.ErrPermission) {
+			exit = 126 // found and not executable: another thing to do about it
+		}
 	} else {
 		// Step 2: started. If this process dies now, the record says so.
 		if err := s.Store.StartExecution(e.ID); err != nil {

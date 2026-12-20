@@ -46,7 +46,7 @@ All in `internal/cli/*_test.go` unless noted.
 | Evidence from earlier source is separate and names the changed files | `TestEarlierSourceEvidenceIsCompactAndSeparate` |
 | Missing source/artifact visible; tool gone, artifacts readable | `TestMissingSourceAndArtifactAreVisible`, `TestToolDisappearingLeavesArtifactsReadable` |
 | Corrupt / newer / missing store | `TestCorruptAndUnsupportedStateIsReportedAndLeftAlone` |
-| Runtime unavailable | `TestUnavailableToolDoesNotDestroyWork` |
+| Runtime unavailable (exit 127), or found and not executable (exit 126, as a shell says it) | `TestUnavailableToolDoesNotDestroyWork` |
 | Managed files not silently overwritten | `TestAgentInstructionsAreNotSilentlyOverwritten`, `TestProjectFileIsOptInAndNeverOverwritten` |
 | Fresh process resumes | e2e `TestCompleteFlowAcrossProcesses` |
 | Supplied text cannot forge sections; fingerprint covers symlinks, nested repos, renames; nested worktrees; install symlink safety; run signals | `internal/cli/hardening_test.go` |
