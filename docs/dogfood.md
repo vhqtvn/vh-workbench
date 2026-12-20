@@ -37,7 +37,7 @@ case's test on the commit plus the test (exit 1), one with the fix as well
   and dirty fingerprint, which says they ran on the same source. The package
   shows both fingerprints, but noticing it is left to the reader.
 - The throwaway home lived under the system's temporary directory, as
-  suggested above, and was cleared with it before the next round: the
+  AGENTS.md suggests, and was cleared with it before the next round: the
   receiver's reports were gone, and what they said survived only where it
   had been quoted. A home whose records will be cited later belongs
   somewhere that is kept.
