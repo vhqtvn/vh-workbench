@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -98,6 +99,9 @@ func cmdHandoff(c *ctx, args []string) error {
 	}
 	a, pkg, man, err := handoff.CreateWithManifest(s, handoff.Request{WorkID: id, To: *to, Purpose: *purpose, Brief: *brief, Budget: *budget, Actor: c.actor(s, ""), ExpectRev: *seen, Parcel: parcel})
 	if err != nil {
+		if bound != nil { // no assignment was published: the preview can be confirmed again
+			bound.release()
+		}
 		return err
 	}
 	if bound != nil {
@@ -170,8 +174,12 @@ type binding struct {
 	Files    string `json:"files"` // the parcel header: paths and fingerprints, no content
 	Patch    string `json:"patch_sha256"`
 	Used     string `json:"used_by,omitempty"`
-	token    string
-	dir      string
+	// Nonce makes each preview's token its own: a token cannot be made
+	// without its preview, and previewing again gives a new one.
+	Nonce   string `json:"nonce"`
+	token   string
+	dir     string
+	claimed bool
 }
 
 func (b *binding) seal(s *workspace.Session, head string, p gitx.Parcel) {
@@ -179,7 +187,7 @@ func (b *binding) seal(s *workspace.Session, head string, p gitx.Parcel) {
 	sum := sha256.Sum256([]byte(b.Brief))
 	b.BriefSHA = hex.EncodeToString(sum[:])
 	h := sha256.New()
-	fmt.Fprintf(h, "%s\x00%s\x00%d\x00%s\x00%s\x00%s\x00%s", b.Head, b.Work, b.Rev, b.To, b.Purpose, b.BriefSHA, b.Patch)
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%d\x00%s\x00%s\x00%s\x00%s", b.Nonce, b.Head, b.Work, b.Rev, b.To, b.Purpose, b.BriefSHA, b.Patch)
 	b.token = hex.EncodeToString(h.Sum(nil))[:16]
 	b.dir = filepath.Join(filepath.Dir(s.Artifacts.Dir), "previews")
 }
@@ -196,6 +204,14 @@ func (b *binding) save() {
 func (b *binding) markUsed(s *workspace.Session, id string) {
 	b.Used = id
 	b.save()
+	os.WriteFile(filepath.Join(b.dir, b.token+".used"), []byte(id+"\n"), 0o600)
+}
+
+// release gives the claim back when no assignment was made.
+func (b *binding) release() {
+	if b.claimed {
+		os.Remove(filepath.Join(b.dir, b.token+".used"))
+	}
 }
 
 // differs says, for a token that does not match, what is no longer as the
@@ -254,8 +270,13 @@ func (c *ctx) parcel(s *workspace.Session, now gitx.Snapshot, include []string, 
 	if err != nil {
 		return gitx.Parcel{}, false, usageErr("nothing was handed over: %v", err)
 	}
-	b.seal(s, now.Head, p)
 	if tok == "" {
+		var n [8]byte
+		if _, err := rand.Read(n[:]); err != nil {
+			return gitx.Parcel{}, false, err
+		}
+		b.Nonce = hex.EncodeToString(n[:])
+		b.seal(s, now.Head, p)
 		b.save()
 		kept := keptBack(now, &p)
 		confirm := append(again, "--parcel", b.token)
@@ -277,22 +298,38 @@ func (c *ctx) parcel(s *workspace.Session, now gitx.Snapshot, include []string, 
 		})
 	}
 	tok = strings.ToLower(tok)
-	if tok == b.token {
-		var old binding
-		if j, err := os.ReadFile(filepath.Join(b.dir, b.token)); err == nil && json.Unmarshal(j, &old) == nil && old.Used != "" {
-			return p, false, &exitError{3, fmt.Errorf("nothing was handed over: this preview was already handed over as %s. To hand it over again, preview again", old.Used)}
+	b.dir = filepath.Join(filepath.Dir(s.Artifacts.Dir), "previews")
+	var rec binding
+	if len(tok) == 16 && strings.Trim(tok, "0123456789abcdef") == "" {
+		if j, err := os.ReadFile(filepath.Join(b.dir, tok)); err == nil && json.Unmarshal(j, &rec) == nil {
+			b.Nonce = rec.Nonce
 		}
+	}
+	b.seal(s, now.Head, p)
+	if tok == b.token {
+		// Only a preview this workbench recorded can be confirmed, and only
+		// once: the claim is an exclusive create, so two confirmations at
+		// the same moment cannot both pass.
+		if _, err := os.Stat(filepath.Join(b.dir, b.token)); err != nil {
+			return p, false, &exitError{3, fmt.Errorf("nothing was handed over: no preview with that token was recorded here. Preview first (the same command without --parcel)")}
+		}
+		f, err := os.OpenFile(filepath.Join(b.dir, b.token+".used"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			by, _ := os.ReadFile(filepath.Join(b.dir, b.token+".used"))
+			if len(by) > 0 {
+				return p, false, &exitError{3, fmt.Errorf("nothing was handed over: this preview was already handed over as %s. To hand it over again, preview again", strings.TrimSpace(string(by)))}
+			}
+			return p, false, &exitError{3, fmt.Errorf("nothing was handed over: this preview is being handed over by another command, or that one was interrupted. Preview again")}
+		}
+		f.Close()
+		b.claimed = true
 		return p, false, nil
 	}
-	what := "that token is not one this workbench previewed"
-	if len(tok) == 16 && strings.Trim(tok, "0123456789abcdef") == "" {
-		if j, err := os.ReadFile(filepath.Join(b.dir, tok)); err == nil {
-			var old binding
-			if json.Unmarshal(j, &old) == nil {
-				if d := b.differs(old, p); len(d) > 0 {
-					what = "changed since the preview: " + strings.Join(d, "; ")
-				}
-			}
+	what := "no preview with that token was recorded here"
+	if rec.Nonce != "" {
+		what = "it no longer matches its preview"
+		if d := b.differs(rec, p); len(d) > 0 {
+			what = "changed since the preview: " + strings.Join(d, "; ")
 		}
 	}
 	return p, false, &exitError{3, fmt.Errorf("nothing was handed over: %s. Preview again (the same command without --parcel), look, then confirm the new token", what)}

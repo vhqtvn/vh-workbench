@@ -681,6 +681,12 @@ func showItem(c *ctx, args []string) error {
 		if err != nil {
 			return err
 		}
+		// A patch kept before senders chose files begins with the sender's
+		// git status: every uncommitted path, sent or not. It is shown as
+		// stored, so only to the owner and the assignment's participant.
+		if r := c.actor(s, ""); *patch && r != s.Config.Owner && r != a.Participant && bytes.HasPrefix(b, []byte("# git status --porcelain")) {
+			return fmt.Errorf("%s's patch was kept before senders chose files and lists the sender's other uncommitted files; only the owner and %s read it", a.ID, a.Participant)
+		}
 		if *raw || *patch {
 			_, err = c.out.Write(b)
 			return err
