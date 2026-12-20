@@ -83,7 +83,9 @@ always send the base they showed.
 ### 3. Source identity is a snapshot, not a branch
 
 `gitx.Snapshot` = commit id + branch *label* + every uncommitted path
-(modified, deleted, untracked) with a hash of its content. Assignments,
+(modified, deleted, untracked) with a hash of its content and, for an
+executable file, its executable bit (git hands the bit over; a script that
+runs and one refused with 126 are not the same source). Assignments,
 results, executions and attachments each store one. Two snapshots are the
 same source only if all of that matches, and `gitx.Changed` can name the
 files in which they differ — which is what makes "this evidence is from

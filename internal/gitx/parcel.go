@@ -235,8 +235,12 @@ func (s Snapshot) Restrict(p Parcel) Snapshot {
 
 func short12(s string) string {
 	s = strings.ReplaceAll(s, " ", "_")
+	x := strings.HasSuffix(s, ":x")
 	if len(s) > 12 {
-		return s[:12]
+		s = s[:12]
+	}
+	if x {
+		s += ":x" // the executable bit, kept when shortened
 	}
 	return s
 }

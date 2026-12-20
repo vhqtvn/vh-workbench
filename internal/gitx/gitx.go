@@ -184,6 +184,12 @@ func pathState(root, rel string) string {
 	if _, err := io.Copy(h, f); err != nil {
 		return fmt.Sprintf("unreadable:%d:%d", fi.Size(), fi.ModTime().UnixNano())
 	}
+	// The executable bit is part of what git hands over (mode 100755
+	// against 100644): a script that runs and one that is refused with 126
+	// are not the same source. The content hash stays first, unchanged.
+	if fi.Mode().Perm()&0o111 != 0 {
+		return hex.EncodeToString(h.Sum(nil)) + ":x"
+	}
 	return hex.EncodeToString(h.Sum(nil))
 }
 
