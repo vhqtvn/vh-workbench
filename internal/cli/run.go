@@ -790,6 +790,7 @@ func showItem(c *ctx, args []string) error {
 			readBy = append(readBy, map[string]string{"id": x.ID, "work_id": x.WorkID, "criterion": x.Criterion, "outcome": x.Outcome(), "match": match})
 		}
 		since := c.runSince(s, e)
+		e.Source = c.scopeSource(s, e.Actor, e.Source)
 		v := map[string]any{"execution": e, "outcome": e.Outcome(), "output": pv.text, "output_shown": pv.shown, "output_complete": pv.complete, "output_truncated_when_captured": truncated, "assignment_objective_rev": arev, "attribution": attr, "read_by": readBy, "since": since}
 		if outErr != nil {
 			v["output_error"] = outErr.Error()
@@ -867,6 +868,7 @@ func showItem(c *ctx, args []string) error {
 		actor := c.actor(s, "")
 		_, indep := independentOn(s, actor, r.WorkID)
 		about := view.RecordedAbout(s.Store, r.WorkID, r.ID, actor == s.Config.Owner, indep)
+		r.Source = c.scopeSource(s, r.AddedBy, r.Source)
 		return c.emit(map[string]any{"resource": r, "state": state, "attached_in": elsewhere, "recorded_about": about}, func(w io.Writer) {
 			fmt.Fprintf(w, "%s  %s %s  [%s]  %s\n  added by %s at %s, source then %s\n  sha256 %s (%d bytes)\n", r.ID, r.Kind, r.Ref, state, r.Label, r.AddedBy, r.CreatedAt, r.Source.Short(), r.SHA256, r.Size)
 			for _, l := range view.AboutLines(about) {
@@ -970,8 +972,20 @@ func (c *ctx) runSince(s *workspace.Session, e store.Execution) view.Since {
 	if err != nil {
 		return view.Since{Lines: []string{}}
 	}
+	if actor != s.Config.Owner {
+		o.ScopeSources(actor)
+	}
 	if a, ok := independentOn(s, actor, e.WorkID); ok {
 		o.WithholdInterpretations(a.ID)
 	}
 	return o.RunSince(e.ID)
+}
+
+// scopeSource is a record's source as the caller may read it: the names of
+// uncommitted files only for the owner and for whoever recorded it.
+func (c *ctx) scopeSource(s *workspace.Session, by string, src gitx.Snapshot) gitx.Snapshot {
+	if a := c.actor(s, ""); a != s.Config.Owner && a != by {
+		return src.WithoutFiles()
+	}
+	return src
 }

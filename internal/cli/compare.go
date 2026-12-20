@@ -33,6 +33,9 @@ func cmdCompare(c *ctx, args []string) error {
 			return err
 		}
 	}
+	for k := range sides {
+		sides[k].Exec.Source = c.scopeSource(s, sides[k].Exec.Actor, sides[k].Exec.Source)
+	}
 	a, b := sides[0].Exec, sides[1].Exec
 	var changed []string
 	known := false

@@ -32,6 +32,8 @@ type Snapshot struct {
 	// ("deleted" when removed). It is what lets two snapshots be compared
 	// file by file. Omitted when there are more than maxFiles paths.
 	Files map[string]string `json:"files,omitempty"`
+	// FilesWithheld: Files were left out for this reader (WithoutFiles).
+	FilesWithheld bool `json:"files_withheld,omitempty"`
 }
 
 const maxFiles = 400
@@ -338,4 +340,14 @@ func Absent(dir string, commits []string) (absent []string, shallow, ok bool) {
 		}
 	}
 	return absent, shallow, true
+}
+
+// WithoutFiles is s as told to a reader who may not learn the names of
+// someone else's uncommitted files: that the tree was dirty, and its
+// fingerprint, remain; which paths does not.
+func (s Snapshot) WithoutFiles() Snapshot {
+	if s.Files != nil {
+		s.Files, s.FilesWithheld = nil, true
+	}
+	return s
 }
