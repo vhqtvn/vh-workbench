@@ -58,6 +58,7 @@ func cmdHandoff(c *ctx, args []string) error {
 	c.warnContinuity(s, now)
 	var parcel *gitx.Parcel
 	var bound *binding
+	head := ""
 	if len(include) == 0 && *parcelTok != "" {
 		return usageErr("--parcel confirms a preview of --include; pass the same --include paths")
 	}
@@ -93,11 +94,12 @@ func cmdHandoff(c *ctx, args []string) error {
 		}
 		parcel = &p
 		bound = &b
+		head = b.Head
 		// The objective the preview was made under is the one the
 		// assignment must state, whatever lands in between.
 		*seen = b.Rev
 	}
-	a, pkg, man, err := handoff.CreateWithManifest(s, handoff.Request{WorkID: id, To: *to, Purpose: *purpose, Brief: *brief, Budget: *budget, Actor: c.actor(s, ""), ExpectRev: *seen, Parcel: parcel})
+	a, pkg, man, err := handoff.CreateWithManifest(s, handoff.Request{WorkID: id, To: *to, Purpose: *purpose, Brief: *brief, Budget: *budget, Actor: c.actor(s, ""), ExpectRev: *seen, Parcel: parcel, Head: head})
 	if err != nil {
 		if bound != nil { // no assignment was published: the preview can be confirmed again
 			bound.release()

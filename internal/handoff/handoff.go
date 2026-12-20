@@ -698,6 +698,9 @@ type Request struct {
 	// the assignment means the commit, and the package says the sender
 	// kept other changes.
 	Parcel *gitx.Parcel
+	// Head, if set, is the commit the parcel was confirmed on: if the
+	// source is on another one now, no assignment is made.
+	Head string
 	// Pause, if set, is called at named points ("loaded", "stored") so a
 	// test can let other writers act at exactly that moment.
 	Pause func(step string)
@@ -736,6 +739,9 @@ func CreateWithManifest(s *workspace.Session, r Request) (store.Assignment, stri
 		pause = func(string) {}
 	}
 	snap := s.Snapshot()
+	if r.Head != "" && snap.Head != r.Head {
+		return store.Assignment{}, "", m, fmt.Errorf("the commit moved while this handoff was being made (%.10s, now %.10s); no assignment was made: preview again", r.Head, snap.Head)
+	}
 	a := store.Assignment{WorkID: r.WorkID, Participant: strings.Join(strings.Fields(r.To), " "), Purpose: r.Purpose, Brief: r.Brief, Source: snap, CreatedBy: r.Actor}
 	if a.Participant == "" {
 		return a, "", m, fmt.Errorf("an assignment needs a participant (--to)")
