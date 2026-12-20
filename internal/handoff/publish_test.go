@@ -261,6 +261,13 @@ func TestPatchWhoseStoreFailedIsNotClaimed(t *testing.T) {
 	}
 	s, _ := setup(t)
 	root := s.Workspace.Path
+	// This test makes and commits to a repository at the workspace root.
+	// When the temporary directory is inside another repository, the
+	// workspace is bound to that repository's root, and the commit and the
+	// files below would land in it.
+	if _, err := os.Lstat(filepath.Join(root, ".git")); err == nil {
+		t.Skipf("the workspace is an existing repository (%s): the temporary directory is inside one; nothing is written there", root)
+	}
 	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.email=a@b.invalid", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "c"}} {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = root
