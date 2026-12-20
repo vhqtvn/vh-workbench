@@ -252,7 +252,7 @@ func TestEvidenceForAnOldAssignmentIsNotReadAsEvidenceForTheNewObjective(t *test
 	// The next participant is not told X3 was done under r2.
 	pkg := str(e.js(dir, "handoff", "--to", "agent:b"), "package")
 	mustContain(t, pkg, "X3: `true` → exit 0", "for A2, issued under r1, while r2 was already current — bears on r1, not r2", "N4 (agent:a, for A2, issued under r1")
-	mustNotContain(t, pkg, "X3: `true` → exit 0 (same source as now; under r2)")
+	mustNotContain(t, pkg, "X3: `true` → exit 0 (on the source handed over; under r2)")
 
 	// A run for an assignment issued under the current objective says so plainly.
 	e.run(dir, "run", "--quiet", "--as", "agent:b", "--for", "A6", "--", "true")

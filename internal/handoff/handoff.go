@@ -10,6 +10,7 @@ package handoff
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/vhqtvn/vh-workbench/internal/artifact"
@@ -440,16 +441,31 @@ func results(o *view.Overview) []item {
 
 func executions(o *view.Overview, tails, ind bool, opt Options) []item {
 	var out []item
+	// o.Source is the source handed over (the commit plus the files chosen),
+	// not the sender's tree: each run is told against what the receiver gets.
+	matched := false
 	for _, e := range o.Executions {
 		var b strings.Builder
-		src := "same source as now"
-		if !e.SourceCurrent {
-			src = "source has changed since: " + e.Source.Short()
-		}
-		if !e.SourceTracked {
+		src := "on the source handed over"
+		switch {
+		case !e.SourceTracked:
 			src = "source not tracked"
+		case onGiven(e.Source, o.Source):
+			matched = true
+		case keptOnly(e.Source, o.Source):
+			src = "on the commit handed over, with uncommitted changes that were not handed over"
+		default:
+			src = "on another source: " + e.Source.Short()
 		}
 		fmt.Fprintf(&b, "- %s: `%s` → %s (%s; %s)", e.ID, view.ClipLine(view.QuoteArgv(e.Argv), 300), e.Outcome, src, e.Attribution)
+		if src != "on the source handed over" && e.SourceTracked {
+			// The same command on the source handed over, with another
+			// outcome: something not handed over goes with the difference
+			// (the kept changes, or the environment). Said as a fact, no cause.
+			if m := sameCommandHandedOver(o, e); m != nil {
+				fmt.Fprintf(&b, "; the same command on the source handed over: %s → %s", m.ID, m.Outcome)
+			}
+		}
 		if e.Criterion != "" {
 			fmt.Fprintf(&b, "; meant to check: %s", view.ClipLine(e.Criterion, 300))
 		}
@@ -482,6 +498,9 @@ func executions(o *view.Overview, tails, ind bool, opt Options) []item {
 		for k := range out[:n] {
 			out[k].text = ""
 		}
+	}
+	if len(out) > 0 && !matched && o.Source.Git {
+		out = append([]item{{text: "- No run below is on the source handed over; what the case does there is not recorded.\n"}}, out...)
 	}
 	return out
 }
@@ -520,6 +539,73 @@ func otherAssignments(o *view.Overview, self string) []item {
 		out = append(out, item{a.ID, fmt.Sprintf("- %s → %s (%s, under r%d): %s\n", a.ID, view.Clip(a.Participant, 60), a.Purpose, a.IntentRev, st)})
 	}
 	return out
+}
+
+// sameCommandHandedOver is a run of e's command, on the source handed
+// over, whose outcome differs from e's (the latest such), or nil.
+func sameCommandHandedOver(o *view.Overview, e view.ExecView) *view.ExecView {
+	var m *view.ExecView
+	for i := range o.Executions {
+		x := &o.Executions[i]
+		if x.ID != e.ID && x.SourceTracked && onGiven(x.Source, o.Source) && x.Outcome != e.Outcome && slices.Equal(x.Argv, e.Argv) && x.Cwd == e.Cwd {
+			if m == nil || store.IDNum(x.ID) > store.IDNum(m.ID) {
+				m = x
+			}
+		}
+	}
+	return m
+}
+
+// onGiven: the run's source is the source handed over, by content. A
+// snapshot marks the old path of a staged rename as its origin; handed
+// over, and in the receiver's tree after git apply, it is simply deleted.
+// The index is not part of what is handed over, so that mark is ignored.
+func onGiven(run, given gitx.Snapshot) bool {
+	if run.SameSource(given) {
+		return true
+	}
+	if !run.Git || !given.Git || run.Head != given.Head || run.Files == nil || given.Files == nil || len(run.Files) != len(given.Files) {
+		return false
+	}
+	for p, st := range run.Files {
+		if g, ok := given.Files[p]; !ok || g != content(st) {
+			return false
+		}
+	}
+	return true
+}
+
+// content is a recorded path state without a rename's origin mark.
+func content(st string) string {
+	if strings.HasPrefix(st, "origin-of:") && strings.HasSuffix(st, ":deleted") {
+		return "deleted"
+	}
+	return st
+}
+
+// keptOnly: run had the same commit and the same content of every file
+// handed over, and differs only in uncommitted paths that were not handed
+// over. Their names are not said: they were not given.
+func keptOnly(run, given gitx.Snapshot) bool {
+	if !run.Git || !given.Git || run.Head != given.Head || run.Files == nil || !run.Dirty {
+		return false
+	}
+	extra := false
+	for p, st := range run.Files {
+		if g, ok := given.Files[p]; ok {
+			if g != content(st) {
+				return false
+			}
+		} else {
+			extra = true
+		}
+	}
+	for p := range given.Files {
+		if _, ok := run.Files[p]; !ok {
+			return false
+		}
+	}
+	return extra
 }
 
 func statusWord(code string) string {
@@ -657,7 +743,8 @@ func CreateWithManifest(s *workspace.Session, r Request) (store.Assignment, stri
 			return a, "", m, err
 		}
 		pause("loaded")
-		o := view.Derive(s, f, snap, false) // false: private notes never enter a package
+		// Runs are told against the source handed over, not the sender's tree.
+		o := view.Derive(s, f, a.Source, false) // false: private notes never enter a package
 		if r.ExpectRev != 0 && o.Intent.Rev != r.ExpectRev {
 			return a, "", m, &store.RevisionConflict{Base: r.ExpectRev, Current: o.Intent, What: "assignment"}
 		}

@@ -101,6 +101,12 @@ assignment's source is then the commit plus the chosen files, which is what a
 receiver has after `git apply` on that commit; the sender's other uncommitted
 paths are not recorded in it and the package says only that some were kept.
 Assignments made before this keep the source and patch they recorded.
+A package tells each recorded run against that source, not the sender's
+tree: on the source handed over; on its commit with uncommitted changes that
+were not handed over (unnamed); or on another source. Beside a run of the
+second kind it sets the same command's run on the source handed over when
+the outcomes differ — a fact, not a cause: vhwb does not know what a command
+read. A staged rename's index state is not part of what is handed over.
 Staleness is per snapshot, not per command: vhwb does not know which files a
 command depended on.
 
