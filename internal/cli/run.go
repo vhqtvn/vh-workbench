@@ -365,7 +365,10 @@ func cmdRun(c *ctx, args []string) error {
 		// Never started: that is known, so record it rather than leaving it open.
 		fmt.Fprintf(capw, "vhwb: could not start %q: %v\n", argv[0], err)
 		fmt.Fprintf(c.errw, "vhwb: could not start %q: %v\n", argv[0], err)
-		exit = 127
+		exit = 127 // not found, as a shell says it
+		if errors.Is(err, os.ErrPermission) {
+			exit = 126 // found and not executable: another thing to do about it
+		}
 	} else {
 		// Step 2: started. If this process dies now, the record says so.
 		if err := s.Store.StartExecution(e.ID); err != nil {
@@ -621,7 +624,7 @@ func showItem(c *ctx, args []string) error {
 	raw := fs.Bool("raw", false, "print only the content (package text, captured output, file bytes)")
 	rng := fs.String("range", "", "for a run: print only bytes FROM:TO of its kept output (either may be empty; negative counts from the end)")
 	current := fs.Bool("current", false, "with --raw: print a changed file as it is now")
-	patch := fs.Bool("patch", false, "for an assignment: the uncommitted changes kept at handoff")
+	patch := fs.Bool("patch", false, "for an assignment: the uncommitted changes handed over with it (the files the sender chose; older assignments: the tracked diff kept then)")
 	pos, _, err := c.parse(args)
 	if err != nil {
 		return err
@@ -672,6 +675,7 @@ func showItem(c *ctx, args []string) error {
 		if mine, ok := independentOn(s, c.actor(s, ""), a.WorkID); ok && a.ID != mine.ID {
 			return withheldErr(id, mine)
 		}
+		a.Source = c.scopeSource(s, a.Participant, a.Source)
 		sha, what := a.PackageSHA, "context package"
 		if *patch {
 			sha, what = a.PatchSHA, "uncommitted-changes patch"
@@ -679,6 +683,12 @@ func showItem(c *ctx, args []string) error {
 		b, err := blob(sha, what)
 		if err != nil {
 			return err
+		}
+		// A patch kept before senders chose files begins with the sender's
+		// git status: every uncommitted path, sent or not. It is shown as
+		// stored, so only to the owner and the assignment's participant.
+		if r := c.actor(s, ""); *patch && r != s.Config.Owner && r != a.Participant && bytes.HasPrefix(b, []byte("# git status --porcelain")) {
+			return fmt.Errorf("%s's patch was kept before senders chose files and lists the sender's other uncommitted files; only the owner and %s read it", a.ID, a.Participant)
 		}
 		if *raw || *patch {
 			_, err = c.out.Write(b)
@@ -729,6 +739,7 @@ func showItem(c *ctx, args []string) error {
 			Reconciliations []store.Reconciliation `json:"reconciliations"`
 			Since           view.Since             `json:"since"`
 		}{r, recs, later}
+		v.Result.Source = c.scopeSource(s, r.Author, r.Source)
 		return c.emit(v, func(w io.Writer) {
 			fmt.Fprintf(w, "%s  [%s] by %s on %s at %s\nanswers objective r%d (objective was r%d when it arrived)\nsource %s (%s relative to the assignment)\n", r.ID, r.Status, r.Author, r.AssignmentID, r.CreatedAt, r.IntentRev, r.ReceivedIntentRev, r.Source.Short(), r.SourceRelation)
 			if len(recs) == 0 {
@@ -790,6 +801,7 @@ func showItem(c *ctx, args []string) error {
 			readBy = append(readBy, map[string]string{"id": x.ID, "work_id": x.WorkID, "criterion": x.Criterion, "outcome": x.Outcome(), "match": match})
 		}
 		since := c.runSince(s, e)
+		e.Source = c.scopeSource(s, e.Actor, e.Source)
 		v := map[string]any{"execution": e, "outcome": e.Outcome(), "output": pv.text, "output_shown": pv.shown, "output_complete": pv.complete, "output_truncated_when_captured": truncated, "assignment_objective_rev": arev, "attribution": attr, "read_by": readBy, "since": since}
 		if outErr != nil {
 			v["output_error"] = outErr.Error()
@@ -867,6 +879,7 @@ func showItem(c *ctx, args []string) error {
 		actor := c.actor(s, "")
 		_, indep := independentOn(s, actor, r.WorkID)
 		about := view.RecordedAbout(s.Store, r.WorkID, r.ID, actor == s.Config.Owner, indep)
+		r.Source = c.scopeSource(s, r.AddedBy, r.Source)
 		return c.emit(map[string]any{"resource": r, "state": state, "attached_in": elsewhere, "recorded_about": about}, func(w io.Writer) {
 			fmt.Fprintf(w, "%s  %s %s  [%s]  %s\n  added by %s at %s, source then %s\n  sha256 %s (%d bytes)\n", r.ID, r.Kind, r.Ref, state, r.Label, r.AddedBy, r.CreatedAt, r.Source.Short(), r.SHA256, r.Size)
 			for _, l := range view.AboutLines(about) {
@@ -970,8 +983,20 @@ func (c *ctx) runSince(s *workspace.Session, e store.Execution) view.Since {
 	if err != nil {
 		return view.Since{Lines: []string{}}
 	}
+	if actor != s.Config.Owner {
+		o.ScopeSources(actor)
+	}
 	if a, ok := independentOn(s, actor, e.WorkID); ok {
 		o.WithholdInterpretations(a.ID)
 	}
 	return o.RunSince(e.ID)
+}
+
+// scopeSource is a record's source as the caller may read it: the names of
+// uncommitted files only for the owner and for whoever recorded it.
+func (c *ctx) scopeSource(s *workspace.Session, by string, src gitx.Snapshot) gitx.Snapshot {
+	if a := c.actor(s, ""); a != s.Config.Owner && a != by {
+		return src.WithoutFiles()
+	}
+	return src
 }

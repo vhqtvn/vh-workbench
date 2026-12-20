@@ -248,13 +248,26 @@ func TestPackageDoesNotClaimAPatchThatWasNotKept(t *testing.T) {
 
 // Found by an independent investigation: the artifact store returned a
 // blob id together with its error, and the handoff recorded it, so the
-// package pointed at a patch that was never stored.
+// package pointed at a patch that was never stored. Uncommitted changes are
+// now sent only when chosen, so failing to keep them makes no assignment.
+//
+// The shard made read-only is the patch's; the package's blob could share
+// it (one chance in 256), which made an earlier form of this test flaky. A
+// failure there is a failure of the handoff too, so both outcomes are
+// checked to make nothing.
 func TestPatchWhoseStoreFailedIsNotClaimed(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("permissions do not stop root")
 	}
 	s, _ := setup(t)
 	root := s.Workspace.Path
+	// This test makes and commits to a repository at the workspace root.
+	// When the temporary directory is inside another repository, the
+	// workspace is bound to that repository's root, and the commit and the
+	// files below would land in it.
+	if _, err := os.Lstat(filepath.Join(root, ".git")); err == nil {
+		t.Skipf("the workspace is an existing repository (%s): the temporary directory is inside one; nothing is written there", root)
+	}
 	for _, args := range [][]string{{"init", "-q"}, {"-c", "user.email=a@b.invalid", "-c", "user.name=a", "commit", "-q", "--allow-empty", "-m", "c"}} {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = root
@@ -264,24 +277,46 @@ func TestPatchWhoseStoreFailedIsNotClaimed(t *testing.T) {
 		}
 	}
 	os.WriteFile(filepath.Join(root, "dirty.txt"), []byte("x"), 0o644)
-	os.WriteFile(filepath.Join(root, "tracked.txt"), []byte("x"), 0o644)
-	patch, err := gitx.Patch(root)
+	os.WriteFile(filepath.Join(root, "private.txt"), []byte("mine"), 0o644)
+	p, err := gitx.MakeParcel(root, []string{"dirty.txt"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	sum := sha256.Sum256(patch)
+	sum := sha256.Sum256(p.Bytes)
 	shard := filepath.Join(s.Artifacts.Dir, hex.EncodeToString(sum[:])[:2])
 	os.MkdirAll(shard, 0o700)
 	os.Chmod(shard, 0o500) // the rename of the patch into place fails
 	t.Cleanup(func() { os.Chmod(shard, 0o700) })
+	a, _, err := Create(s, Request{WorkID: "W1", To: "agent:a", Purpose: "implement", Actor: "owner", Parcel: &p})
+	if err == nil || a.PatchSHA != "" {
+		t.Fatalf("an assignment was made with a patch that was not kept: %+v", a)
+	}
+	if as, _ := s.Store.Assignments("W1"); len(as) != 0 {
+		t.Fatalf("assignments after a failed handoff: %v", as)
+	}
+	os.Chmod(shard, 0o700)
+
+	// Without a parcel nothing uncommitted is sent, and the source it
+	// means is the commit alone.
 	a, pkg, err := Create(s, Request{WorkID: "W1", To: "agent:a", Purpose: "implement", Actor: "owner"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !a.Source.Dirty {
-		t.Fatal("the tree was meant to be dirty")
+	if a.PatchSHA != "" || a.Source.Dirty || a.Source.Files != nil || strings.Contains(pkg, "--patch") || strings.Contains(pkg, "private.txt") || !strings.Contains(pkg, "not handed over") {
+		t.Fatalf("default handoff sent or described uncommitted changes: %+v\n%s", a, pkg)
 	}
-	if a.PatchSHA != "" || strings.Contains(pkg, "--patch") || !strings.Contains(pkg, "NOT kept") {
-		t.Fatalf("patch_sha %q recorded for a patch that was not stored:\n%s", a.PatchSHA, pkg)
+}
+
+// A parcel confirmed on one commit is not made into an assignment on
+// another: if the commit moved after the confirmation was checked, nothing
+// is published.
+func TestAParcelIsNotPublishedOnAnotherCommit(t *testing.T) {
+	s, st := setup(t)
+	_, _, err := Create(s, Request{WorkID: "W1", To: "agent:a", Purpose: "implement", Actor: "owner", Parcel: &gitx.Parcel{}, Head: strings.Repeat("0", 40)})
+	if err == nil || !strings.Contains(err.Error(), "the commit moved while this handoff was being made") {
+		t.Fatalf("err = %v", err)
+	}
+	if as, _ := st.Assignments("W1"); len(as) != 0 {
+		t.Fatalf("published: %v", as)
 	}
 }

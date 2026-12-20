@@ -55,6 +55,9 @@ type ExecView struct {
 	// that could not be determined.
 	ChangedSince []string `json:"changed_since,omitempty"`
 	ChangedKnown bool     `json:"changed_since_known,omitempty"`
+	// ChangedWithheld: paths that were uncommitted in someone else's run
+	// were left out of ChangedSince for this reader (ScopeSources).
+	ChangedWithheld bool `json:"changed_since_withheld,omitempty"`
 	// ChangedInputs: the changed files this run recorded reading, with the
 	// digest it read and whether the file is gone now. "Changed since" says
 	// the file is not what it was; these say what it was.
@@ -326,6 +329,51 @@ func Load(st *store.Store, workID string) (*Facts, error) {
 		return err
 	})
 	return f, err
+}
+
+// ScopeSources leaves out, for reader, the uncommitted file names of runs
+// and materials someone else recorded: a participant learns that the
+// sender's tree was dirty, not what it held. The owner's view is never
+// scoped; a reader keeps the names in their own records. The source now
+// (the checkout the view was built in, possibly shared with the owner) is
+// described without names too: git status says them to whoever may read
+// that tree.
+func (o *Overview) ScopeSources(reader string) {
+	o.Source = o.Source.WithoutFiles()
+	// An assignment's source names the files handed over with it (before
+	// the sender chose files: every uncommitted path of their tree); only
+	// its participant reads them.
+	for i := range o.Assignments {
+		if o.Assignments[i].Participant != reader {
+			o.Assignments[i].Source = o.Assignments[i].Source.WithoutFiles()
+		}
+	}
+	for i := range o.Results {
+		if o.Results[i].Author != reader {
+			o.Results[i].Source = o.Results[i].Source.WithoutFiles()
+		}
+	}
+	for i := range o.Executions {
+		x := &o.Executions[i]
+		if x.Actor == reader {
+			continue
+		}
+		var keep []string
+		for _, p := range x.ChangedSince {
+			if _, dirty := x.Source.Files[p]; dirty {
+				x.ChangedWithheld = true
+			} else {
+				keep = append(keep, p)
+			}
+		}
+		x.ChangedSince = keep
+		x.Source = x.Source.WithoutFiles()
+	}
+	for i := range o.Resources {
+		if o.Resources[i].AddedBy != reader {
+			o.Resources[i].Source = o.Resources[i].Source.WithoutFiles()
+		}
+	}
 }
 
 // Build assembles the overview. Private owner notes are included only when
@@ -604,4 +652,14 @@ func Paths(paths []string, known bool, max int) string {
 		return strings.Join(paths, ", ")
 	}
 	return fmt.Sprintf("%s and %d more", strings.Join(paths[:max], ", "), len(paths)-max)
+}
+
+// ChangedText says which paths changed since the run, for n of them, and
+// that some were not shown when they were withheld from this reader.
+func (x ExecView) ChangedText(n int) string {
+	t := Paths(x.ChangedSince, x.ChangedKnown, n)
+	if x.ChangedWithheld {
+		t += " (and files that were uncommitted in that run, not shown to you)"
+	}
+	return t
 }

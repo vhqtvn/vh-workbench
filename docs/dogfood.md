@@ -4,6 +4,52 @@ Notes from real use, most recent first. Each entry says what was done, what
 was awkward, and what changed because of it. Kept short; delete entries once
 they stop being informative.
 
+## 2026-12-20 — handing over the failing case and keeping the fix
+
+The owner had a fix for a bug in the package text and wanted another
+participant to meet the case without it. In a throwaway home: one run of the
+case's test on the commit plus the test (exit 1), one with the fix as well
+(exit 0), then `handoff --include` of the test file only. What happened:
+
+- The package of that very handoff showed the bug being handed over: the run
+  on exactly what was sent read "source has changed since", the run with the
+  kept fix "same source as now". Runs were compared with the sender's tree.
+  A receiver could have read the passing run as evidence about their own
+  source.
+- The receiver, working only from the package and their own clone, reached
+  the same cause and found the case's test accepted a wrong fix: it checked
+  that a wrong word was absent, so a line that said nothing passed. They
+  recorded a run of such a fix passing it. They also suspected a staged
+  rename; it was real (the old path's index mark is not part of what is
+  handed over). Both are in the test now.
+- The confirmation a preview prints is long (the brief is in it). `--json`
+  gives it as an argument list, which a script can run without quoting.
+- A second handoff was made with a build from before the fix: its package
+  said what that build said. A stored package keeps its words; it was
+  withdrawn and made again rather than changed.
+- Roles were then reversed: the merged change went back to the same
+  participant to break. They found the package quoting the output of a run
+  made with the kept change (which can print it), "the same command" that
+  ignored inputs, and an unfinished run read as a different outcome. Keeping
+  a change back keeps files; a run's record is shared unless it was a
+  private try, and the sender is now told which runs those are.
+- The receiver's reproduction and the sender's first run had the same commit
+  and dirty fingerprint, which says they ran on the same source. The package
+  shows both fingerprints, but noticing it is left to the reader.
+- The throwaway home lived under the system's temporary directory, as
+  AGENTS.md then suggested, and was cleared with it before the next round: the
+  receiver's reports were gone, and what they said survived only where it
+  had been quoted. A home whose records will be cited later belongs
+  somewhere that is kept.
+- Later the same day, the cases that followed: an earlier version of the
+  file handed over printed its own output into a debug package, and so
+  could a run on exactly the files handed over that read the index (a
+  package now quotes no output); `git rm --cached`,
+  and the old path of a staged rename made again, gave a patch that did not
+  apply (refused now); 0655 counted as executable, a script without its bit
+  was recorded as "not found" (127), and with `core.filemode=false` a
+  receiver with exactly the source handed over was told a file had changed.
+
 ## 2026-12-18 — the second participant: picking up a changed requirement
 
 **Defects found by an independent review of the previous entry's work,

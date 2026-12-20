@@ -109,6 +109,9 @@ func workShow(c *ctx, args []string) error {
 	if err != nil {
 		return err
 	}
+	if actor != s.Config.Owner {
+		o.ScopeSources(actor)
+	}
 	if a, ok := independentOn(s, actor, id); ok {
 		o.WithholdInterpretations(a.ID)
 	}

@@ -91,7 +91,7 @@ func Text(o *Overview) string {
 			if e.Criterion != "" {
 				line += "  meant to check: " + ClipLine(e.Criterion, 60)
 			}
-			line += fmt.Sprintf("  (%s, was %s)\n        changed since: %s", e.Attribution, e.Source.Short(), Paths(e.ChangedSince, e.ChangedKnown, 4))
+			line += fmt.Sprintf("  (%s, was %s)\n        changed since: %s", e.Attribution, e.Source.Short(), e.ChangedText(4))
 			if l := ChangedInputsLine(e.ChangedInputs); l != "" {
 				line += "\n        " + l
 			}

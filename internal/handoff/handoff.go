@@ -8,11 +8,12 @@
 package handoff
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 
-	"github.com/vhqtvn/vh-workbench/internal/artifact"
 	"github.com/vhqtvn/vh-workbench/internal/gitx"
 	"github.com/vhqtvn/vh-workbench/internal/store"
 	"github.com/vhqtvn/vh-workbench/internal/view"
@@ -33,12 +34,15 @@ func Independent(purpose string) bool { return purpose == "investigate" || purpo
 
 type Options struct {
 	Budget int
-	// OutputTail returns the last n bytes of an execution's captured output.
-	OutputTail func(e store.Execution, n int) string
 	// References are repository paths the project file asks to point at.
 	References []string
 	// PatchErr: the working tree was dirty and its diff could not be kept.
 	PatchErr error
+	// Parcel is the uncommitted change the sender chose to hand over (nil:
+	// none). Withheld: the sender's tree had uncommitted changes that are
+	// not in it.
+	Parcel   *gitx.Parcel
+	Withheld bool
 	// Owner is the project owner's actor name: an objective recorded under
 	// it is labelled as the owner's; any other author is named as such.
 	Owner string
@@ -142,6 +146,12 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 
 	fmt.Fprintf(&b, "## Source\n\n- Workspace: `%s`\n- Prepared against: `%s`\n", a.Source.Root, a.Source.Short())
 	switch {
+	case opt.Parcel != nil && a.PatchSHA != "":
+		fmt.Fprintf(&b, "- Uncommitted changes handed over with this assignment — %d file(s), whole files, chosen by the sender:\n", len(opt.Parcel.Files))
+		for _, f := range opt.Parcel.Files {
+			fmt.Fprintf(&b, "  - `%s` (%s)\n", view.ClipLine(f.Path, 300), statusWord(f.Status))
+		}
+		fmt.Fprintf(&b, "  Get them with `vhwb show %s --patch`; on the commit above, `git apply` of that patch gives exactly this source.\n", a.ID)
 	case a.Source.Dirty && a.PatchSHA != "":
 		fmt.Fprintf(&b, "- The working tree had uncommitted changes at handoff (%d untracked file(s)); the tracked diff is kept: `vhwb show %s --patch`\n", a.Source.Untracked, a.ID)
 	case a.Source.Dirty:
@@ -150,6 +160,9 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 			why = "capturing it failed: " + view.Clip(opt.PatchErr.Error(), 200)
 		}
 		fmt.Fprintf(&b, "- The working tree had uncommitted changes at handoff (%d untracked file(s)). The diff was NOT kept (%s); only a fingerprint of each changed file is recorded, so this exact source cannot be restored from the workbench.\n", a.Source.Untracked, why)
+	}
+	if opt.Withheld {
+		b.WriteString("- The sender also had uncommitted changes that were not handed over; they are not part of this assignment. If you need something that is not here, ask for it in your report.\n")
 	}
 	if a.Source.Branch != "" {
 		b.WriteString("- The branch name is a label and may move; the commit id above is what this assignment means.\n")
@@ -182,7 +195,7 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 	decisions := entries(o.Decisions, 400)
 	candidates := entries(o.Candidates, 400)
 	material := resources(o)
-	execs := executions(o, a.Purpose == "debug", ind, opt)
+	execs := executions(o, ind)
 	observed := entries(o.Observed, 300)
 	results := results(o)
 	// A proposal the owner has decided is not open; it is listed with its
@@ -424,18 +437,41 @@ func results(o *view.Overview) []item {
 	return out
 }
 
-func executions(o *view.Overview, tails, ind bool, opt Options) []item {
+// executions lists each run by its command, outcome and source, with the
+// command to read its output. No output is quoted: a command can print what
+// was never handed over (the index, files outside the repository, its
+// environment), and the source it ran on cannot tell. Whether an output is
+// fit to pass on is the sender's to judge, and the receiver reads it, as
+// any run they may read, with vhwb show.
+func executions(o *view.Overview, ind bool) []item {
 	var out []item
+	// o.Source is the source handed over (the commit plus the files chosen),
+	// not the sender's tree: each run is told against what the receiver gets.
+	matched := false
 	for _, e := range o.Executions {
 		var b strings.Builder
-		src := "same source as now"
-		if !e.SourceCurrent {
-			src = "source has changed since: " + e.Source.Short()
-		}
-		if !e.SourceTracked {
+		src := "on the source handed over"
+		switch {
+		case !e.SourceTracked:
 			src = "source not tracked"
+		case onGiven(e.Source, o.Source):
+			matched = true
+		case modeUnknown(e.Source, o.Source):
+			src = "on the commit handed over, with the same file contents; whether their executable bits matched was not recorded then"
+		case keptOnly(e.Source, o.Source):
+			src = "on the commit handed over, with uncommitted changes that were not handed over"
+		default:
+			src = "on another source: " + e.Source.Short()
 		}
 		fmt.Fprintf(&b, "- %s: `%s` → %s (%s; %s)", e.ID, view.ClipLine(view.QuoteArgv(e.Argv), 300), e.Outcome, src, e.Attribution)
+		if src != "on the source handed over" && e.SourceTracked {
+			// The same command on the source handed over, with another
+			// outcome: something not handed over goes with the difference
+			// (the kept changes, or the environment). Said as a fact, no cause.
+			if m := sameCommandHandedOver(o, e); m != nil {
+				fmt.Fprintf(&b, "; the same command on the source handed over: %s → %s", m.ID, m.Outcome)
+			}
+		}
 		if e.Criterion != "" {
 			fmt.Fprintf(&b, "; meant to check: %s", view.ClipLine(e.Criterion, 300))
 		}
@@ -455,12 +491,6 @@ func executions(o *view.Overview, tails, ind bool, opt Options) []item {
 			}
 			fmt.Fprintf(&b, "  %s %s by %s on %s: %s\n", x.ID, x.Kind, x.Author, e.ID, view.Clip(x.Body, 300))
 		}
-		failed := e.ExitCode != nil && *e.ExitCode != 0
-		if tails && failed && opt.OutputTail != nil {
-			if t := opt.OutputTail(e.Execution, 1500); t != "" {
-				fmt.Fprintf(&b, "\n  ```\n  %s\n  ```\n", strings.ReplaceAll(strings.TrimSpace(t), "\n", "\n  "))
-			}
-		}
 		out = append(out, item{e.ID, b.String()})
 	}
 	// Beyond the latest eight, runs are named rather than listed, budget or not.
@@ -468,6 +498,9 @@ func executions(o *view.Overview, tails, ind bool, opt Options) []item {
 		for k := range out[:n] {
 			out[k].text = ""
 		}
+	}
+	if len(out) > 0 && !matched && o.Source.Git {
+		out = append([]item{{text: "- No run below is on the source handed over; what these commands do there is not recorded.\n"}}, out...)
 	}
 	return out
 }
@@ -508,6 +541,192 @@ func otherAssignments(o *view.Overview, self string) []item {
 	return out
 }
 
+// sameCommandHandedOver is the latest finished run of e's command — the
+// same words, directory and inputs — on the source handed over, when every
+// such run ended otherwise than e; nil when e did not finish, when there is
+// none, or when one of them ended as e did (then the source handed over
+// gave both outcomes, and nothing is set beside e).
+func sameCommandHandedOver(o *view.Overview, e view.ExecView) *view.ExecView {
+	if e.State != "finished" {
+		return nil
+	}
+	var m *view.ExecView
+	for i := range o.Executions {
+		x := &o.Executions[i]
+		if x.ID == e.ID || x.State != "finished" || !x.SourceTracked || !onGiven(x.Source, o.Source) || !slices.Equal(x.Argv, e.Argv) || x.Cwd != e.Cwd || !sameInputs(x.Inputs, e.Inputs) {
+			continue
+		}
+		if x.Outcome == e.Outcome {
+			return nil
+		}
+		if m == nil || store.IDNum(x.ID) > store.IDNum(m.ID) {
+			m = x
+		}
+	}
+	return m
+}
+
+func sameInputs(a, b []store.Input) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].SHA256 != b[i].SHA256 || a[i].Path != b[i].Path || a[i].FromRun != b[i].FromRun || a[i].Partial != b[i].Partial {
+			return false
+		}
+	}
+	return true
+}
+
+// hadKept: the run's source had uncommitted content that is not what is
+// handed over: a path not handed over, another version of one that is, or
+// paths it did not record.
+func hadKept(run, given gitx.Snapshot) bool {
+	if !run.Git || !run.Dirty {
+		return false
+	}
+	if run.Files == nil {
+		return true
+	}
+	for p, st := range run.Files {
+		if g, ok := given.Files[p]; !ok || stripX(g) != stripX(content(st)) {
+			return true
+		}
+	}
+	return false
+}
+
+// RunsWithKept names the runs a package for this assignment lists that had
+// uncommitted content not handed over: their recorded output, which may
+// show it, is readable by the receiver like any run's.
+func RunsWithKept(o *view.Overview, given gitx.Snapshot) []string {
+	var out []string
+	for _, e := range o.Executions {
+		if e.SourceTracked && hadKept(e.Source, given) {
+			out = append(out, e.ID)
+		}
+	}
+	return out
+}
+
+// onGiven: the run's source is the source handed over, by content. A
+// snapshot marks the old path of a staged rename as its origin; handed
+// over, and in the receiver's tree after git apply, it is simply deleted.
+// The index is not part of what is handed over, so that mark is ignored.
+func onGiven(run, given gitx.Snapshot) bool {
+	if noModes(run) {
+		return false // see modeUnknown
+	}
+	return run.SameSource(given) || sameFiles(run, given, content)
+}
+
+// modeUnknown: recorded before snapshots carried the executable bit, the
+// run had the commit and the contents handed over; whether a file's mode was
+// the one handed over is not known, so it is not called the same source.
+func modeUnknown(run, given gitx.Snapshot) bool {
+	if !noModes(run) {
+		return false
+	}
+	if run.Files == nil { // too many paths to list: the fingerprint is all there is
+		return run.Git && given.Git && run.Head == given.Head && run.DirtyHash == given.DirtyHash
+	}
+	return sameFiles(run, given, func(st string) string { return stripX(content(st)) })
+}
+
+// noModes: the run's uncommitted files include one whose executable bit was
+// not recorded (a snapshot from before modes were).
+func noModes(run gitx.Snapshot) bool {
+	if !run.Git || !run.Dirty || run.Modes {
+		return false
+	}
+	if run.Files == nil {
+		return true
+	}
+	for _, st := range run.Files {
+		if isContent(content(st)) {
+			return true
+		}
+	}
+	return false
+}
+
+// isContent: a regular file's state (its content hash), as opposed to a
+// deletion, a symlink or a nested repository, which have no executable bit.
+func isContent(st string) bool {
+	h := stripX(st)
+	if len(h) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(h)
+	return err == nil
+}
+
+// sameFiles: same commit and, path by path, the same state once norm is
+// applied to both sides.
+func sameFiles(run, given gitx.Snapshot, norm func(string) string) bool {
+	if !run.Git || !given.Git || run.Head != given.Head || run.Files == nil || given.Files == nil || len(run.Files) != len(given.Files) {
+		return false
+	}
+	for p, st := range run.Files {
+		if g, ok := given.Files[p]; !ok || norm(g) != norm(st) {
+			return false
+		}
+	}
+	return true
+}
+
+func stripX(st string) string { return strings.TrimSuffix(st, ":x") }
+
+// content is a recorded path state without a rename's origin mark.
+func content(st string) string {
+	if strings.HasPrefix(st, "origin-of:") && strings.HasSuffix(st, ":deleted") {
+		return "deleted"
+	}
+	return st
+}
+
+// keptOnly: run had the same commit and the same content of every file
+// handed over, and differs only in uncommitted paths that were not handed
+// over. Their names are not said: they were not given.
+func keptOnly(run, given gitx.Snapshot) bool {
+	if !run.Git || !given.Git || run.Head != given.Head || run.Files == nil || !run.Dirty {
+		return false
+	}
+	norm := content
+	if noModes(run) { // compare what was recorded: content
+		norm = func(st string) string { return stripX(content(st)) }
+	}
+	extra := false
+	for p, st := range run.Files {
+		if g, ok := given.Files[p]; ok {
+			if norm(g) != norm(st) {
+				return false
+			}
+		} else {
+			extra = true
+		}
+	}
+	for p := range given.Files {
+		if _, ok := run.Files[p]; !ok {
+			return false
+		}
+	}
+	return extra
+}
+
+func statusWord(code string) string {
+	switch {
+	case code == "??":
+		return "new file"
+	case strings.Contains(code, "D"):
+		return "deleted"
+	case strings.Contains(code, "A"):
+		return "added"
+	default:
+		return "changed"
+	}
+}
+
 func short(s string) string {
 	if len(s) > 12 {
 		return s[:12]
@@ -524,6 +743,14 @@ type Request struct {
 	// (*store.RevisionConflict, no assignment) unless that revision is the
 	// one the package states and is still current when it is published.
 	ExpectRev int
+	// Parcel is the uncommitted change to hand over, as the sender saw it
+	// (gitx.MakeParcel). Without one, nothing uncommitted is handed over:
+	// the assignment means the commit, and the package says the sender
+	// kept other changes.
+	Parcel *gitx.Parcel
+	// Head, if set, is the commit the parcel was confirmed on: if the
+	// source is on another one now, no assignment is made.
+	Head string
 	// Pause, if set, is called at named points ("loaded", "stored") so a
 	// test can let other writers act at exactly that moment.
 	Pause func(step string)
@@ -562,35 +789,43 @@ func CreateWithManifest(s *workspace.Session, r Request) (store.Assignment, stri
 		pause = func(string) {}
 	}
 	snap := s.Snapshot()
+	if r.Head != "" && snap.Head != r.Head {
+		return store.Assignment{}, "", m, fmt.Errorf("the commit moved while this handoff was being made (%.10s, now %.10s); no assignment was made: preview again", r.Head, snap.Head)
+	}
 	a := store.Assignment{WorkID: r.WorkID, Participant: strings.Join(strings.Fields(r.To), " "), Purpose: r.Purpose, Brief: r.Brief, Source: snap, CreatedBy: r.Actor}
 	if a.Participant == "" {
 		return a, "", m, fmt.Errorf("an assignment needs a participant (--to)")
 	}
 	var patchErr error
+	withheld := false
+	if r.Parcel != nil && len(r.Parcel.Files) > 0 {
+		var sha string
+		if sha, _, patchErr = s.Artifacts.PutBytes(r.Parcel.Bytes); patchErr != nil {
+			return a, "", m, fmt.Errorf("keeping the chosen changes failed; no assignment was made: %w", patchErr)
+		}
+		a.PatchSHA = sha
+	}
 	if snap.Git && snap.Dirty {
-		// A commit id says nothing about uncommitted work; keep the diff.
-		// If it cannot be kept the package says so instead of pointing at it.
-		var patch []byte
-		if patch, patchErr = gitx.Patch(snap.Root); patchErr == nil {
-			var sha string
-			if sha, _, patchErr = s.Artifacts.PutBytes(patch); patchErr == nil {
-				a.PatchSHA = sha
+		// What the receiver gets is the commit plus the parcel; that is the
+		// source this assignment means. The rest of the sender's tree is
+		// neither sent nor described.
+		p := gitx.Parcel{}
+		if r.Parcel != nil {
+			p = *r.Parcel
+		}
+		in := map[string]bool{}
+		for _, f := range p.Files {
+			in[f.Path] = true
+		}
+		withheld = snap.Files == nil
+		for f := range snap.Files {
+			if !in[f] {
+				withheld = true
 			}
 		}
+		a.Source = snap.Restrict(p)
 	}
-	opt := Options{Budget: r.Budget, PatchErr: patchErr, Owner: s.Config.Owner, OutputTail: func(e store.Execution, n int) string {
-		b, err := s.Artifacts.Read(e.OutputSHA)
-		if errors.Is(err, artifact.ErrCorrupt) {
-			return "[vhwb: the captured output is corrupt in the artifact store; not included]\n"
-		}
-		if err != nil {
-			return ""
-		}
-		if len(b) > n {
-			b = b[len(b)-n:]
-		}
-		return string(b)
-	}}
+	opt := Options{Budget: r.Budget, PatchErr: patchErr, Parcel: r.Parcel, Withheld: withheld, Owner: s.Config.Owner}
 	if opt.Budget == 0 {
 		opt.Budget = s.Config.HandoffBudget
 	}
@@ -608,7 +843,8 @@ func CreateWithManifest(s *workspace.Session, r Request) (store.Assignment, stri
 			return a, "", m, err
 		}
 		pause("loaded")
-		o := view.Derive(s, f, snap, false) // false: private notes never enter a package
+		// Runs are told against the source handed over, not the sender's tree.
+		o := view.Derive(s, f, a.Source, false) // false: private notes never enter a package
 		if r.ExpectRev != 0 && o.Intent.Rev != r.ExpectRev {
 			return a, "", m, &store.RevisionConflict{Base: r.ExpectRev, Current: o.Intent, What: "assignment"}
 		}

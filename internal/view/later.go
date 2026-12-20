@@ -136,7 +136,7 @@ func (o *Overview) RunSince(id string) Since {
 		}
 		if x.State == "finished" && x.SourceTracked && !x.SourceCurrent {
 			v.Changed = x.ChangedSince
-			v.Lines = append(v.Lines, "paths Git lists as changed since it ran: "+Paths(x.ChangedSince, x.ChangedKnown, 12))
+			v.Lines = append(v.Lines, "paths Git lists as changed since it ran: "+x.ChangedText(12))
 		}
 		if x.Private && x.SharedBy != "" {
 			v.Lines = append(v.Lines, "shared by the owner in "+x.SharedBy)

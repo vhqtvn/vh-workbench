@@ -113,6 +113,9 @@ func CompareRuns(a, b RunSide, changed []string, changedKnown bool, budget int) 
 		put("source", "same", sourceDesc(sa), sourceDesc(sb), note)
 	default:
 		note := "paths Git lists as changed: unknown"
+		if sa.FilesWithheld || sb.FilesWithheld {
+			note = "paths Git lists as changed: not shown to you (the uncommitted file names of a run someone else made stay with them)"
+		}
 		if changedKnown {
 			note = "paths Git lists as changed: " + Paths(changed, true, 20)
 		}

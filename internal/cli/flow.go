@@ -1,11 +1,16 @@
 package cli
 
 import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/vhqtvn/vh-workbench/internal/gitx"
@@ -23,6 +28,9 @@ func cmdHandoff(c *ctx, args []string) error {
 	budget := fs.Int("budget", 0, "size bound in bytes for the package; optional items are left out (and named) to fit, the objective, corrections and instructions never are (default from config; use a small value for local models)")
 	outFile := fs.String("out", "", "also write the package to this file")
 	seen := fs.Int("seen", 0, "the objective revision the brief was written against: if the package would state another, no assignment is made")
+	var include multiFlag
+	fs.Var(&include, "include", "hand over the uncommitted change of this file (or of every changed file under this directory) as well; repeatable. Without --parcel this only previews: nothing is created")
+	parcelTok := fs.String("parcel", "", "with --include: the token the preview printed; the handoff is made only if the files, their commit, the work item, objective revision, receiver, purpose and brief are still what you previewed, and only once (the package lists the runs and notes recorded when you confirm)")
 	pos, _, err := c.parse(args)
 	if err != nil {
 		return err
@@ -46,21 +54,76 @@ func cmdHandoff(c *ctx, args []string) error {
 	if *to == "" {
 		return usageErr("who is this for? pass --to NAME")
 	}
-	c.warnContinuity(s, s.Snapshot())
-	a, pkg, man, err := handoff.CreateWithManifest(s, handoff.Request{WorkID: id, To: *to, Purpose: *purpose, Brief: *brief, Budget: *budget, Actor: c.actor(s, ""), ExpectRev: *seen})
+	now := s.Snapshot()
+	c.warnContinuity(s, now)
+	var parcel *gitx.Parcel
+	var bound *binding
+	head := ""
+	if len(include) == 0 && *parcelTok != "" {
+		return usageErr("--parcel confirms a preview of --include; pass the same --include paths")
+	}
+	if len(include) > 0 {
+		// The command that confirms a preview names the work item and the
+		// objective revision the preview was made under, so a focus that
+		// moves or a revision that lands in between creates nothing
+		// instead of pairing these files and this brief with another.
+		again := []string{"vhwb", "handoff"}
+		if len(pos) == 0 {
+			again = append(again, id)
+		}
+		for _, a := range args {
+			if a != "--json" && a != "--json=true" {
+				again = append(again, a)
+			}
+		}
+		if *seen == 0 {
+			if in, err := s.Store.CurrentIntent(id); err == nil {
+				again = append(again, "--seen", strconv.Itoa(in.Rev))
+			}
+		}
+		b := binding{Work: id, To: strings.Join(strings.Fields(*to), " "), Purpose: *purpose, Brief: *brief}
+		if in, err := s.Store.CurrentIntent(id); err == nil {
+			b.Rev = in.Rev
+		}
+		if *seen != 0 {
+			b.Rev = *seen
+		}
+		p, preview, err := c.parcel(s, now, include, *parcelTok, again, &b)
+		if err != nil || preview {
+			return err
+		}
+		parcel = &p
+		bound = &b
+		head = b.Head
+		// The objective the preview was made under is the one the
+		// assignment must state, whatever lands in between.
+		*seen = b.Rev
+	}
+	a, pkg, man, err := handoff.CreateWithManifest(s, handoff.Request{WorkID: id, To: *to, Purpose: *purpose, Brief: *brief, Budget: *budget, Actor: c.actor(s, ""), ExpectRev: *seen, Parcel: parcel, Head: head})
 	if err != nil {
+		if bound != nil { // no assignment was published: the preview can be confirmed again
+			bound.release()
+		}
 		return err
+	}
+	if bound != nil {
+		bound.markUsed(s, a.ID)
+	}
+	kept := keptBack(now, parcel)
+	withKept := []string{}
+	if f, err := view.Load(s.Store, id); err == nil {
+		withKept = handoff.RunsWithKept(view.Derive(s, f, a.Source, false), a.Source)
 	}
 	if w, err := s.Store.Work(id); err == nil && (w.Status == "parked" || w.Status == "closed") {
 		fmt.Fprintf(c.errw, "warning: %s is %s; the package says so (vhwb work reopen %s to make it current)\n", id, w.Status, id)
 	}
 	snap := a.Source
-	if snap.Dirty && a.PatchSHA == "" {
-		fmt.Fprintf(c.errw, "warning: the working tree has uncommitted changes and their diff could not be kept; the package says so\n")
-	}
 	// The assignment exists from here on, whatever happens to the copy on
 	// disk: every outcome below names it and how to get its package again.
-	v := map[string]any{"assignment": a, "package": pkg, "manifest": man}
+	v := map[string]any{"assignment": a, "package": pkg, "manifest": man, "kept_back": kept, "runs_with_kept_changes": withKept}
+	if parcel != nil {
+		v["handed_over"] = parcel.Files
+	}
 	var exportErr error
 	if *outFile != "" {
 		p := *outFile
@@ -79,6 +142,15 @@ func cmdHandoff(c *ctx, args []string) error {
 	return c.emit(v, func(w io.Writer) {
 		fmt.Fprint(w, pkg)
 		fmt.Fprintf(c.errw, "\n-- %s created for %s (%d bytes, objective r%d, source %s). Reprint: vhwb show %s --raw\n", a.ID, a.Participant, len(pkg), a.IntentRev, snap.Short(), a.ID)
+		if parcel != nil {
+			fmt.Fprintf(c.errw, "-- handed over with it: the uncommitted change of %d file(s) you previewed (%s)\n", len(parcel.Files), parcel.Digest[:16])
+		}
+		if len(kept) > 0 {
+			fmt.Fprintf(c.errw, "-- kept with you, not in %s: %d uncommitted file(s): %s\n   To hand some over, preview first: vhwb handoff ... --include PATH\n", a.ID, len(kept), clipList(kept, 8))
+		}
+		if len(withKept) > 0 {
+			fmt.Fprintf(c.errw, "-- %s ran with uncommitted content that is not handed over. The package quotes no output, but %s can read each run's recorded output (vhwb show %s), which may show that content, as for any run you did not keep private (run --private)\n", clipList(withKept, 8), a.Participant, withKept[0])
+		}
 		if man.Overrun > 0 {
 			fmt.Fprintf(c.errw, "-- over the budget: %d bytes for a budget of %d (%d over); only text that is never cut is in it\n", man.Size, man.Budget, man.Overrun)
 		}
@@ -86,6 +158,288 @@ func cmdHandoff(c *ctx, args []string) error {
 			fmt.Fprintf(c.errw, "-- %s WAS created, but the package could not be written to %s: %v\n   Write it from the store instead of running handoff again (that would create a second assignment):\n   vhwb show %s --raw > %s\n", a.ID, *outFile, exportErr, a.ID, *outFile)
 		}
 	})
+}
+
+// binding is what a confirmation stands for: the files previewed, on the
+// commit they were previewed on, for this work item, objective revision,
+// receiver, purpose and brief. The token the preview prints is a digest of
+// all of it, so confirming the files cannot pair them with another commit,
+// work item, objective, receiver or brief; each token is used once.
+type binding struct {
+	Head     string `json:"head"`
+	Work     string `json:"work"`
+	Rev      int    `json:"rev"`
+	To       string `json:"to"`
+	Purpose  string `json:"purpose"`
+	Brief    string `json:"-"`
+	BriefSHA string `json:"brief_sha256"`
+	Files    string `json:"files"` // the parcel header: paths and fingerprints, no content
+	Patch    string `json:"patch_sha256"`
+	Used     string `json:"used_by,omitempty"`
+	// Nonce makes each preview's token its own: a token cannot be made
+	// without its preview, and previewing again gives a new one.
+	Nonce   string `json:"nonce"`
+	token   string
+	dir     string
+	claimed bool
+}
+
+func (b *binding) seal(s *workspace.Session, head string, p gitx.Parcel) {
+	b.Head, b.Patch, b.Files = head, p.Digest, string(gitx.HeaderOf(p.Bytes))
+	sum := sha256.Sum256([]byte(b.Brief))
+	b.BriefSHA = hex.EncodeToString(sum[:])
+	h := sha256.New()
+	fmt.Fprintf(h, "%s\x00%s\x00%s\x00%d\x00%s\x00%s\x00%s\x00%s", b.Nonce, b.Head, b.Work, b.Rev, b.To, b.Purpose, b.BriefSHA, b.Patch)
+	b.token = hex.EncodeToString(h.Sum(nil))[:16]
+	b.dir = filepath.Join(filepath.Dir(s.Artifacts.Dir), "previews")
+}
+
+func (b *binding) save() {
+	if os.MkdirAll(b.dir, 0o700) != nil {
+		return
+	}
+	if j, err := json.Marshal(b); err == nil {
+		os.WriteFile(filepath.Join(b.dir, b.token), j, 0o600)
+	}
+}
+
+func (b *binding) markUsed(s *workspace.Session, id string) {
+	b.Used = id
+	b.save()
+	os.WriteFile(filepath.Join(b.dir, b.token+".used"), []byte(id+"\n"), 0o600)
+}
+
+// release gives the claim back when no assignment was made.
+func (b *binding) release() {
+	if b.claimed {
+		os.Remove(filepath.Join(b.dir, b.token+".used"))
+	}
+}
+
+// differs says, for a token that does not match, what is no longer as the
+// preview had it.
+func (b *binding) differs(old binding, p gitx.Parcel) []string {
+	var d []string
+	if old.Head != b.Head {
+		d = append(d, fmt.Sprintf("the commit (previewed on %s, now %s)", short(old.Head), short(b.Head)))
+	}
+	if old.Work != b.Work {
+		d = append(d, fmt.Sprintf("the work item (previewed for %s, now %s)", old.Work, b.Work))
+	}
+	if old.Rev != b.Rev {
+		d = append(d, fmt.Sprintf("the objective (previewed under r%d, now r%d)", old.Rev, b.Rev))
+	}
+	if old.To != b.To {
+		d = append(d, "the receiver ("+view.LineSafe(old.To)+" in the preview)")
+	}
+	if old.Purpose != b.Purpose {
+		d = append(d, "the purpose ("+view.LineSafe(old.Purpose)+" in the preview)")
+	}
+	if old.BriefSHA != b.BriefSHA {
+		d = append(d, "the brief")
+	}
+	if old.Patch != b.Patch {
+		if f := gitx.Differ(gitx.Parcel{Files: gitx.ParcelHeader([]byte(old.Files))}, p); len(f) > 0 {
+			d = append(d, "the files: "+clipList(f, 8))
+		} else {
+			d = append(d, "the files")
+		}
+	}
+	return d
+}
+
+// parcel resolves --include to a parcel. Without a token it prints the
+// preview and reports preview=true: nothing is created. With one, the
+// parcel and everything it is bound to are rebuilt now and must be what
+// was previewed.
+func (c *ctx) parcel(s *workspace.Session, now gitx.Snapshot, include []string, tok string, again []string, b *binding) (gitx.Parcel, bool, error) {
+	if !now.Git {
+		return gitx.Parcel{}, false, usageErr("--include hands over uncommitted changes of a Git working tree; this workspace is not one")
+	}
+	dirty, err := gitx.Dirty(now.Root)
+	if err != nil {
+		return gitx.Parcel{}, false, err
+	}
+	var names []string
+	for _, in := range include {
+		names = append(names, rootRel(now.Root, c.cwd(), in))
+	}
+	files, err := gitx.Choose(dirty, names)
+	if err != nil {
+		return gitx.Parcel{}, false, usageErr("--include %v; `git status` lists what is uncommitted", err)
+	}
+	p, err := gitx.MakeParcel(now.Root, files)
+	if err != nil {
+		return gitx.Parcel{}, false, usageErr("nothing was handed over: %v", err)
+	}
+	if tok == "" {
+		var n [8]byte
+		if _, err := rand.Read(n[:]); err != nil {
+			return gitx.Parcel{}, false, err
+		}
+		b.Nonce = hex.EncodeToString(n[:])
+		b.seal(s, now.Head, p)
+		b.save()
+		kept := keptBack(now, &p)
+		// Said before, not only after: which listed runs had content that
+		// is not handed over, and whose output the receiver can read.
+		withKept := []string{}
+		if f, err := view.Load(s.Store, b.Work); err == nil {
+			given := now.Restrict(p)
+			withKept = handoff.RunsWithKept(view.Derive(s, f, given, false), given)
+		}
+		confirm := append(again, "--parcel", b.token)
+		return p, true, c.emit(map[string]any{"preview": true, "created": false, "files": p.Files, "digest": p.Digest, "token": b.token, "binds": b, "patch": string(p.Bytes), "kept_back": kept, "runs_with_kept_changes": withKept, "confirm": confirm}, func(w io.Writer) {
+			w.Write(p.Bytes)
+			fmt.Fprintf(w, "\n-- PREVIEW: nothing was created. Only these %d file(s) would be handed over, whole, as shown above:\n", len(p.Files))
+			for _, f := range p.Files {
+				fmt.Fprintf(w, "     %-8s %s\n", statusWord(f.Status), view.LineSafe(f.Path))
+			}
+			if len(kept) > 0 {
+				fmt.Fprintf(w, "   Kept with you: %d other uncommitted file(s): %s\n", len(kept), clipList(kept, 8))
+			}
+			if len(withKept) > 0 {
+				fmt.Fprintf(w, "   %s ran with uncommitted content that would not be handed over. The package quotes no output, but %s could read each run's recorded output (vhwb show %s), which may show that content, as for any run you did not keep private (run --private)\n", clipList(withKept, 8), view.LineSafe(b.To), withKept[0])
+			}
+			fmt.Fprintf(w, "   On commit %s, for %s under objective r%d, to %s (%s)%s.\n", short(b.Head), b.Work, b.Rev, view.LineSafe(b.To), view.LineSafe(b.Purpose), briefNote(b.Brief))
+			fmt.Fprintf(w, "   Token %s binds, once, the patch above and the commit, work item, objective revision, receiver, purpose and brief on the line above. The rest of the package is written when you confirm, from what is recorded then: a run or note added in between is in it.\n", b.token)
+			if line, ok := shellLine(confirm); ok {
+				fmt.Fprintf(w, "   To hand over these files:\n     %s\n", line)
+			} else {
+				fmt.Fprintf(w, "   To hand over these files, run the same command with --parcel %s. The brief has control characters, so no line to paste is printed; --json gives the command as a list.\n", b.token)
+			}
+		})
+	}
+	tok = strings.ToLower(tok)
+	b.dir = filepath.Join(filepath.Dir(s.Artifacts.Dir), "previews")
+	var rec binding
+	if len(tok) == 16 && strings.Trim(tok, "0123456789abcdef") == "" {
+		if j, err := os.ReadFile(filepath.Join(b.dir, tok)); err == nil && json.Unmarshal(j, &rec) == nil {
+			b.Nonce = rec.Nonce
+		}
+	}
+	b.seal(s, now.Head, p)
+	if tok == b.token {
+		// Only a preview this workbench recorded can be confirmed, and only
+		// once: the claim is an exclusive create, so two confirmations at
+		// the same moment cannot both pass.
+		if _, err := os.Stat(filepath.Join(b.dir, b.token)); err != nil {
+			return p, false, &exitError{3, fmt.Errorf("nothing was handed over: no preview with that token was recorded here. Preview first (the same command without --parcel)")}
+		}
+		f, err := os.OpenFile(filepath.Join(b.dir, b.token+".used"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+		if err != nil {
+			by, _ := os.ReadFile(filepath.Join(b.dir, b.token+".used"))
+			if len(by) > 0 {
+				return p, false, &exitError{3, fmt.Errorf("nothing was handed over: this preview was already handed over as %s. To hand it over again, preview again", strings.TrimSpace(string(by)))}
+			}
+			return p, false, &exitError{3, fmt.Errorf("nothing was handed over: this preview is being handed over by another command, or that one was interrupted. Preview again")}
+		}
+		f.Close()
+		b.claimed = true
+		return p, false, nil
+	}
+	what := "no preview with that token was recorded here"
+	if rec.Nonce != "" {
+		what = "it no longer matches its preview"
+		if d := b.differs(rec, p); len(d) > 0 {
+			what = "changed since the preview: " + strings.Join(d, "; ")
+		}
+	}
+	return p, false, &exitError{3, fmt.Errorf("nothing was handed over: %s. Preview again (the same command without --parcel), look, then confirm the new token", what)}
+}
+
+func briefNote(brief string) string {
+	if strings.TrimSpace(brief) == "" {
+		return ", no brief"
+	}
+	return ", with the brief given"
+}
+
+// shellLine quotes argv for a POSIX shell: single quotes, which nothing
+// inside expands. A control character other than a newline or a tab makes
+// no line (ok=false): a terminal could act on it.
+func shellLine(argv []string) (string, bool) {
+	q := make([]string, len(argv))
+	for i, a := range argv {
+		if strings.IndexFunc(a, func(r rune) bool { return (r < 0x20 && r != '\n' && r != '\t') || r == 0x7f }) >= 0 {
+			return "", false
+		}
+		if a != "" && strings.Trim(a, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_./:=,@+") == "" {
+			q[i] = a
+			continue
+		}
+		q[i] = "'" + strings.ReplaceAll(a, "'", `'\''`) + "'"
+	}
+	return strings.Join(q, " "), true
+}
+
+// keptBack lists the uncommitted paths of the sender's tree that are not in
+// the parcel: what stays with the sender.
+func keptBack(now gitx.Snapshot, p *gitx.Parcel) []string {
+	in := map[string]bool{}
+	if p != nil {
+		for _, f := range p.Files {
+			in[f.Path] = true
+		}
+	}
+	out := []string{}
+	if now.Git && now.Dirty {
+		dirty, err := gitx.Dirty(now.Root)
+		if err != nil {
+			return out
+		}
+		for f := range dirty {
+			if !in[f] {
+				out = append(out, f)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func rootRel(root, cwd, p string) string {
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(cwd, p)
+	}
+	// The directory is resolved, never the name itself: naming a symlink
+	// means the link, not what it points at.
+	if d, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+		p = filepath.Join(d, filepath.Base(p))
+	}
+	rr := root
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		rr = r
+	}
+	rel, err := filepath.Rel(rr, p)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return p // outside the tree: Choose will say it is not a change
+	}
+	return filepath.ToSlash(rel)
+}
+
+func statusWord(code string) string {
+	switch {
+	case code == "??":
+		return "new"
+	case strings.Contains(code, "D"):
+		return "deleted"
+	case strings.Contains(code, "A"):
+		return "added"
+	}
+	return "changed"
+}
+
+func clipList(xs []string, n int) string {
+	var out []string
+	for i, x := range xs {
+		if i == n {
+			out = append(out, fmt.Sprintf("and %d more", len(xs)-n))
+			break
+		}
+		out = append(out, view.LineSafe(x))
+	}
+	return strings.Join(out, ", ")
 }
 
 type checkReport struct {
@@ -204,6 +558,7 @@ func cmdCheck(c *ctx, args []string) error {
 	if err != nil {
 		return err
 	}
+	a.Source = c.scopeSource(s, a.Participant, a.Source)
 	r, err := buildCheck(s, a)
 	if err != nil {
 		return err

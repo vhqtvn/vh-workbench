@@ -83,18 +83,78 @@ always send the base they showed.
 ### 3. Source identity is a snapshot, not a branch
 
 `gitx.Snapshot` = commit id + branch *label* + every uncommitted path
-(modified, deleted, untracked) with a hash of its content. Assignments,
+(modified, deleted, untracked) with a hash of its content and, for an
+executable file, its executable bit (git hands the bit over; a script that
+runs and one refused with 126 are not the same source). The bit is the
+owner's, as Git reads it: 0655 is not executable, 0700 is; with
+`core.filemode=false` a tracked file's bit is the index's, as Git hands it
+over, whatever the filesystem shows. Snapshots
+recorded before the bit was have content only (no `modes`); a package does
+not call such a run the source handed over, it says the contents matched
+and the bits were not recorded. Elsewhere such a snapshot still compares by
+content. Assignments,
 results, executions and attachments each store one. Two snapshots are the
 same source only if all of that matches, and `gitx.Changed` can name the
 files in which they differ — which is what makes "this evidence is from
 earlier source" something the reader can judge instead of a bare flag (added
 after the first dogfooding run; see `dogfood.md`).
 
-When a handoff is made from a dirty tree the tracked diff is stored as an
-artifact (`vhwb show A --patch`). Untracked file *content* is hashed but not
-stored (**choice**: avoids swallowing build output; revisit if a handoff is
-ever unreproducible because of it). Staleness is per snapshot, not per
-command: vhwb does not know which files a command depended on.
+A handoff hands over the commit and nothing uncommitted unless the sender
+chooses files (**choice**, changed from keeping the whole tracked diff: a
+sender with a local fix or a private draft could not give the case without
+also giving the fix). `handoff --include PATH` previews the exact patch of
+the chosen files — whole files, new ones included — and creates nothing; the
+command it prints, with `--parcel TOKEN`, stores that patch as an artifact
+(`vhwb show A --patch`) only if it is still byte for byte the preview. The
+token is a digest of the patch, the commit it applies to, the work item,
+the objective revision, the receiver, the purpose and the brief, with a
+nonce of that preview, and is used once (an exclusive claim, so two
+confirmations at once cannot both pass); confirming the files cannot pair
+them with another commit, objective or brief, and a token cannot be made
+without its preview. It does not bind the rest of the package: that is
+written when the handoff is confirmed, from what is recorded then, so a run
+or a note added in between is in it and stops nothing. What a patch cannot reproduce
+is refused before anything is made: a path with a control character, a
+file Git converts when storing it or when `git apply` writes it (line
+endings, ident, filters, encodings, `core.autocrlf=true`; `text=auto` and
+`core.autocrlf=input` on LF files are fine), any uncommitted
+`.gitattributes` (the receiver applies under the committed rules), an empty
+patch (a nested repository, or a change only in the index: staged, with
+the working copy back at the commit), a file removed from the index but
+still in the tree (`git rm --cached`, or the old path of a staged rename
+made again: Git lists it as deleted and as untracked, and neither patch
+gives the sender's tree), a submodule's commit. A CRLF file under `eol=crlf` is refused
+too, though applying would give it back. Git configurations beyond these
+are not supported; `vhwb check A` after applying says whether
+the receiver has the source. Naming a symlink hands over the link. The
+assignment's source is then the commit plus the chosen files, which is what a
+receiver has after `git apply` on that commit; the sender's other uncommitted
+paths are not recorded in it and the package says only that some were kept.
+Assignments made before this keep the source and patch they recorded.
+A package tells each recorded run against that source, not the sender's
+tree: on the source handed over; on its commit with uncommitted changes that
+were not handed over (unnamed); or on another source. Beside a run of the
+second kind it sets the latest finished run of the same command (words,
+directory and inputs) on the source handed over, only when every such run
+ended otherwise — a fact, not a cause: vhwb does not know what a command
+read. The index is not part of what is handed over (a staged rename's
+origin mark is ignored), but a path with a staged change is uncommitted, so
+a run with one that is not handed over is said to have changes not handed
+over even if its working copy matches the commit: what a command read, the
+tree or the index, is not known.
+A package quotes no run's output, a debug package included: it gives each
+run's command, outcome, source, what it was meant to check, its inputs and
+`vhwb show X` for the output. An output can show what was never handed
+over (a kept file, another version of one handed over, the index, files
+outside the repository, the environment), and the source a run was on
+cannot tell; whether an output is fit to pass on is the sender's judgement,
+made by quoting it in the brief. Keeping a change back keeps files, not
+records: a run's recorded output is readable by the receiver like any run
+they may read, and the sender is told, in the preview and again after,
+which listed runs had content not handed over; a run meant to stay with the
+owner is a `run --private` try.
+Staleness is per snapshot, not per command: vhwb does not know which files a
+command depended on.
 
 ### 4. The registry is the only authority for "this directory is that project"
 

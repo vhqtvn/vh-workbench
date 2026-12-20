@@ -169,13 +169,18 @@ func TestAssignmentKeepsTheExactPackageAndObjectiveItWasGiven(t *testing.T) {
 	}
 }
 
-func TestDebugHandoffCarriesFailingOutput(t *testing.T) {
+// A debug package gives the failing run's command, outcome, what it was
+// meant to check and its inputs, and where its output is; it does not quote
+// the output (it once did: an output can show what was not handed over).
+func TestDebugHandoffPointsAtFailingOutput(t *testing.T) {
 	e := newEnv(t)
 	dir := e.project("p", "make the check pass")
 	write(t, filepath.Join(dir, "case.txt"), "input case\n")
-	e.run(dir, "run", "--quiet", "--checks", "case passes", "--input", "case.txt", "--", "sh", "-c", "echo 'assertion failed: got 3 want 4'; exit 1")
+	e.run(dir, "run", "--quiet", "--checks", "case passes", "--input", "case.txt", "--", "sh", "-c", "printf 'assertion %s: got 3 want 4\\n' failed; exit 1")
 	pkg := str(e.js(dir, "handoff", "--to", "a", "--purpose", "debug"), "package")
-	mustContain(t, pkg, "exit 1", "assertion failed: got 3 want 4", "meant to check: case passes", "input case.txt sha256:")
+	mustContain(t, pkg, "exit 1", "meant to check: case passes", "input case.txt sha256:", "output: `vhwb show X2`")
+	mustNotContain(t, pkg, "assertion failed")
+	mustContain(t, e.ok(dir, "show", "X2", "--raw"), "assertion failed: got 3 want 4")
 }
 
 func TestFocusAndSimplePath(t *testing.T) {
@@ -252,7 +257,7 @@ func TestEvidenceForAnOldAssignmentIsNotReadAsEvidenceForTheNewObjective(t *test
 	// The next participant is not told X3 was done under r2.
 	pkg := str(e.js(dir, "handoff", "--to", "agent:b"), "package")
 	mustContain(t, pkg, "X3: `true` → exit 0", "for A2, issued under r1, while r2 was already current — bears on r1, not r2", "N4 (agent:a, for A2, issued under r1")
-	mustNotContain(t, pkg, "X3: `true` → exit 0 (same source as now; under r2)")
+	mustNotContain(t, pkg, "X3: `true` → exit 0 (on the source handed over; under r2)")
 
 	// A run for an assignment issued under the current objective says so plainly.
 	e.run(dir, "run", "--quiet", "--as", "agent:b", "--for", "A6", "--", "true")

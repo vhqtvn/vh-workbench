@@ -140,6 +140,13 @@ func TestUnavailableToolDoesNotDestroyWork(t *testing.T) {
 		t.Fatalf("failed start not recorded: %v", x)
 	}
 	mustContain(t, e.ok(dir, "work", "show"), "important objective", "keep me", "exit 127")
+	// Found but not executable is another case, with another thing to do:
+	// recorded as a shell reports it, 126.
+	write(t, filepath.Join(dir, "noexec.sh"), "#!/bin/sh\nexit 0\n")
+	os.Chmod(filepath.Join(dir, "noexec.sh"), 0o644)
+	if _, errOut, code := e.run(dir, "run", "--", "./noexec.sh"); code != 126 || !strings.Contains(errOut, "permission denied") {
+		t.Fatalf("a script that is not executable: exit %d, stderr %q", code, errOut)
+	}
 
 	// Without git on PATH the work is still readable and usable.
 	t.Setenv("PATH", t.TempDir())

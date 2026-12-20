@@ -225,6 +225,7 @@ func TestRepresentativeTasksFindTheirCapability(t *testing.T) {
 		{"troubleshoot a broken installation", "doctor", 2},
 		{"record test results as evidence rather than a claim", "run", 2},
 		{"bind a git worktree to the same project", "open", 2},
+		{"give someone the failing test but keep my local fix", "handoff", 2},
 	} {
 		hits := discover.Search(items, c.query, c.within)
 		found := false

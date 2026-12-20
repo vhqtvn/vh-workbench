@@ -4,3 +4,4 @@
 *.test
 *.out
 .vhwb-home/
+__pycache__/

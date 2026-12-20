@@ -65,9 +65,22 @@ commit and say why in the message.
 
 ## Using vhwb on its own development
 
-Use a throwaway home so development never touches real state:
+Never use your real home. For a quick try, a throwaway home is enough; it
+goes when the temporary directory is cleared:
 
-    export VHWB_HOME=/tmp/vhwb-dogfood/home
+    export VHWB_HOME="$(mktemp -d)/home"
     bin/vhwb init && bin/vhwb work create "..."
+
+For dogfooding that is meant to continue across sessions, give it a home of
+its own that is kept: outside this working tree and outside the temporary
+directory (for example `export VHWB_HOME="$HOME/.local/share/vhwb-dogfood"`),
+with the clones it binds outside the working tree too. Never commit a home
+or copy one into the repository.
+
+Before deciding something on a result recorded there, or cleaning up, check
+that what you need to keep can be had without that home: the package or
+report text (`vhwb show A3 --raw`, `vhwb show R4 --raw`) quoted where it is
+used, the code on a branch or bundle that a clean clone restores, the case
+as a test. Keep that, not the home.
 
 Notes from doing this are in `docs/dogfood.md`.
