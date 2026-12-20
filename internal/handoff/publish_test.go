@@ -299,3 +299,17 @@ func TestPatchWhoseStoreFailedIsNotClaimed(t *testing.T) {
 		t.Fatalf("default handoff sent or described uncommitted changes: %+v\n%s", a, pkg)
 	}
 }
+
+// A parcel confirmed on one commit is not made into an assignment on
+// another: if the commit moved after the confirmation was checked, nothing
+// is published.
+func TestAParcelIsNotPublishedOnAnotherCommit(t *testing.T) {
+	s, st := setup(t)
+	_, _, err := Create(s, Request{WorkID: "W1", To: "agent:a", Purpose: "implement", Actor: "owner", Parcel: &gitx.Parcel{}, Head: strings.Repeat("0", 40)})
+	if err == nil || !strings.Contains(err.Error(), "the commit moved while this handoff was being made") {
+		t.Fatalf("err = %v", err)
+	}
+	if as, _ := st.Assignments("W1"); len(as) != 0 {
+		t.Fatalf("published: %v", as)
+	}
+}
