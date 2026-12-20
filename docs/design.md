@@ -106,12 +106,14 @@ also giving the fix). `handoff --include PATH` previews the exact patch of
 the chosen files — whole files, new ones included — and creates nothing; the
 command it prints, with `--parcel TOKEN`, stores that patch as an artifact
 (`vhwb show A --patch`) only if it is still byte for byte the preview. The
-token is a digest of everything the preview showed — the patch, the commit
-it applies to, the work item, the objective revision, the receiver, the
-purpose and the brief, with a nonce of that preview — and is used once (an
-exclusive claim, so two confirmations at once cannot both pass); confirming
-the files cannot pair them with another commit, objective or brief, and a
-token cannot be made without its preview. What a patch cannot reproduce
+token is a digest of the patch, the commit it applies to, the work item,
+the objective revision, the receiver, the purpose and the brief, with a
+nonce of that preview, and is used once (an exclusive claim, so two
+confirmations at once cannot both pass); confirming the files cannot pair
+them with another commit, objective or brief, and a token cannot be made
+without its preview. It does not bind the rest of the package: that is
+written when the handoff is confirmed, from what is recorded then, so a run
+or a note added in between is in it and stops nothing. What a patch cannot reproduce
 is refused before anything is made: a path with a control character, a
 file Git converts when storing it or when `git apply` writes it (line
 endings, ident, filters, encodings, `core.autocrlf=true`; `text=auto` and
@@ -140,11 +142,16 @@ origin mark is ignored), but a path with a staged change is uncommitted, so
 a run with one that is not handed over is said to have changes not handed
 over even if its working copy matches the commit: what a command read, the
 tree or the index, is not known.
-Keeping a change back keeps files, not records: a package quotes the output
-of a failed run only when the run was on the source handed over (another
-version of a handed-over file is not handed over either); any other run's
-recorded output is readable by the receiver like any run's, and the sender
-is told which, in the preview and again after; a run meant to stay with the
+A package quotes no run's output, a debug package included: it gives each
+run's command, outcome, source, what it was meant to check, its inputs and
+`vhwb show X` for the output. An output can show what was never handed
+over (a kept file, another version of one handed over, the index, files
+outside the repository, the environment), and the source a run was on
+cannot tell; whether an output is fit to pass on is the sender's judgement,
+made by quoting it in the brief. Keeping a change back keeps files, not
+records: a run's recorded output is readable by the receiver like any run
+they may read, and the sender is told, in the preview and again after,
+which listed runs had content not handed over; a run meant to stay with the
 owner is a `run --private` try.
 Staleness is per snapshot, not per command: vhwb does not know which files a
 command depended on.

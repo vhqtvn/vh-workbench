@@ -19,10 +19,10 @@ func handOver(e *env, dir, to, purpose string, files ...string) string {
 	return str(e.js(dir, append(args, "--parcel", str(e.js(dir, args...), "token"))...), "package")
 }
 
-// A debug package carries the tail of each failed run's output. A run made
-// with a change kept back can print that change; its line says it had
-// changes not handed over, yet its output tail hands their content (here,
-// and a file's name in a real failure message) to the receiver.
+// A run made with a change kept back can print that change; its line says
+// it had changes not handed over, and nothing of its output (here, and a
+// file's name in a real failure message) reaches the receiver by the
+// package. A debug package once quoted failed runs' output tails.
 func TestAKeptChangeDoesNotArriveInAFailedRunsOutputTail(t *testing.T) {
 	e := newEnv(t)
 	dir := e.project("sender", "x")
@@ -35,11 +35,7 @@ func TestAKeptChangeDoesNotArriveInAFailedRunsOutputTail(t *testing.T) {
 		t.Fatalf("X3:\n%s", l)
 	}
 	mustNotContain(t, pkg, "KEPT-CONTENT")
-	mustContain(t, pkg, "its output is not quoted here")
-	// The run on what is handed over keeps its tail: the receiver can use it.
-	if !strings.Contains(pkg, "alpha\n  beta") {
-		t.Errorf("X2's output tail is missing:\n%s", pkg)
-	}
+	mustContain(t, pkg, "output: `vhwb show X2`", "output: `vhwb show X3`")
 	// The sender is told the record itself stays readable.
 	args := []string{"handoff", "W1", "--to", "agent:other", "--purpose", "debug", "--include", "case.sh"}
 	_, errb, _ := e.run(dir, append(args, "--parcel", str(e.js(dir, args...), "token"))...)

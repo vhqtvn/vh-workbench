@@ -14,7 +14,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/vhqtvn/vh-workbench/internal/artifact"
 	"github.com/vhqtvn/vh-workbench/internal/gitx"
 	"github.com/vhqtvn/vh-workbench/internal/store"
 	"github.com/vhqtvn/vh-workbench/internal/view"
@@ -35,8 +34,6 @@ func Independent(purpose string) bool { return purpose == "investigate" || purpo
 
 type Options struct {
 	Budget int
-	// OutputTail returns the last n bytes of an execution's captured output.
-	OutputTail func(e store.Execution, n int) string
 	// References are repository paths the project file asks to point at.
 	References []string
 	// PatchErr: the working tree was dirty and its diff could not be kept.
@@ -198,7 +195,7 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 	decisions := entries(o.Decisions, 400)
 	candidates := entries(o.Candidates, 400)
 	material := resources(o)
-	execs := executions(o, a.Purpose == "debug", ind, opt)
+	execs := executions(o, ind)
 	observed := entries(o.Observed, 300)
 	results := results(o)
 	// A proposal the owner has decided is not open; it is listed with its
@@ -440,7 +437,13 @@ func results(o *view.Overview) []item {
 	return out
 }
 
-func executions(o *view.Overview, tails, ind bool, opt Options) []item {
+// executions lists each run by its command, outcome and source, with the
+// command to read its output. No output is quoted: a command can print what
+// was never handed over (the index, files outside the repository, its
+// environment), and the source it ran on cannot tell. Whether an output is
+// fit to pass on is the sender's to judge, and the receiver reads it, as
+// any run they may read, with vhwb show.
+func executions(o *view.Overview, ind bool) []item {
 	var out []item
 	// o.Source is the source handed over (the commit plus the files chosen),
 	// not the sender's tree: each run is told against what the receiver gets.
@@ -487,17 +490,6 @@ func executions(o *view.Overview, tails, ind bool, opt Options) []item {
 				continue
 			}
 			fmt.Fprintf(&b, "  %s %s by %s on %s: %s\n", x.ID, x.Kind, x.Author, e.ID, view.Clip(x.Body, 300))
-		}
-		failed := e.ExitCode != nil && *e.ExitCode != 0
-		if tails && failed && opt.OutputTail != nil && o.Source.Git && src != "on the source handed over" {
-			// Only what ran on the source handed over is quoted: any other
-			// run's output may show what is not handed over (a kept file, or
-			// another version of a file that is). The record stays readable.
-			fmt.Fprintf(&b, "  (its output is not quoted here: the run was not on the source handed over)\n")
-		} else if tails && failed && opt.OutputTail != nil {
-			if t := opt.OutputTail(e.Execution, 1500); t != "" {
-				fmt.Fprintf(&b, "\n  ```\n  %s\n  ```\n", strings.ReplaceAll(strings.TrimSpace(t), "\n", "\n  "))
-			}
 		}
 		out = append(out, item{e.ID, b.String()})
 	}
@@ -605,8 +597,8 @@ func hadKept(run, given gitx.Snapshot) bool {
 }
 
 // RunsWithKept names the runs a package for this assignment lists that had
-// uncommitted content not handed over: their recorded output is readable by
-// the receiver like any run's, though the package does not quote it.
+// uncommitted content not handed over: their recorded output, which may
+// show it, is readable by the receiver like any run's.
 func RunsWithKept(o *view.Overview, given gitx.Snapshot) []string {
 	var out []string
 	for _, e := range o.Executions {
@@ -833,19 +825,7 @@ func CreateWithManifest(s *workspace.Session, r Request) (store.Assignment, stri
 		}
 		a.Source = snap.Restrict(p)
 	}
-	opt := Options{Budget: r.Budget, PatchErr: patchErr, Parcel: r.Parcel, Withheld: withheld, Owner: s.Config.Owner, OutputTail: func(e store.Execution, n int) string {
-		b, err := s.Artifacts.Read(e.OutputSHA)
-		if errors.Is(err, artifact.ErrCorrupt) {
-			return "[vhwb: the captured output is corrupt in the artifact store; not included]\n"
-		}
-		if err != nil {
-			return ""
-		}
-		if len(b) > n {
-			b = b[len(b)-n:]
-		}
-		return string(b)
-	}}
+	opt := Options{Budget: r.Budget, PatchErr: patchErr, Parcel: r.Parcel, Withheld: withheld, Owner: s.Config.Owner}
 	if opt.Budget == 0 {
 		opt.Budget = s.Config.HandoffBudget
 	}

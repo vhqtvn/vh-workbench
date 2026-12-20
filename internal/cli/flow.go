@@ -30,7 +30,7 @@ func cmdHandoff(c *ctx, args []string) error {
 	seen := fs.Int("seen", 0, "the objective revision the brief was written against: if the package would state another, no assignment is made")
 	var include multiFlag
 	fs.Var(&include, "include", "hand over the uncommitted change of this file (or of every changed file under this directory) as well; repeatable. Without --parcel this only previews: nothing is created")
-	parcelTok := fs.String("parcel", "", "with --include: the token the preview printed; the handoff is made only if the files, their commit, the work item, objective revision, receiver, purpose and brief are still what you previewed, and only once")
+	parcelTok := fs.String("parcel", "", "with --include: the token the preview printed; the handoff is made only if the files, their commit, the work item, objective revision, receiver, purpose and brief are still what you previewed, and only once (the package lists the runs and notes recorded when you confirm)")
 	pos, _, err := c.parse(args)
 	if err != nil {
 		return err
@@ -149,7 +149,7 @@ func cmdHandoff(c *ctx, args []string) error {
 			fmt.Fprintf(c.errw, "-- kept with you, not in %s: %d uncommitted file(s): %s\n   To hand some over, preview first: vhwb handoff ... --include PATH\n", a.ID, len(kept), clipList(kept, 8))
 		}
 		if len(withKept) > 0 {
-			fmt.Fprintf(c.errw, "-- %s ran with uncommitted content that is not handed over. The package does not quote their output, but %s can read each run's recorded output (vhwb show %s) as for any run you did not keep private (run --private)\n", clipList(withKept, 8), a.Participant, withKept[0])
+			fmt.Fprintf(c.errw, "-- %s ran with uncommitted content that is not handed over. The package quotes no output, but %s can read each run's recorded output (vhwb show %s), which may show that content, as for any run you did not keep private (run --private)\n", clipList(withKept, 8), a.Participant, withKept[0])
 		}
 		if man.Overrun > 0 {
 			fmt.Fprintf(c.errw, "-- over the budget: %d bytes for a budget of %d (%d over); only text that is never cut is in it\n", man.Size, man.Budget, man.Overrun)
@@ -282,8 +282,7 @@ func (c *ctx) parcel(s *workspace.Session, now gitx.Snapshot, include []string, 
 		b.save()
 		kept := keptBack(now, &p)
 		// Said before, not only after: which listed runs had content that
-		// is not handed over, and so whose output the receiver can read
-		// though the package does not quote it.
+		// is not handed over, and whose output the receiver can read.
 		withKept := []string{}
 		if f, err := view.Load(s.Store, b.Work); err == nil {
 			given := now.Restrict(p)
@@ -300,13 +299,14 @@ func (c *ctx) parcel(s *workspace.Session, now gitx.Snapshot, include []string, 
 				fmt.Fprintf(w, "   Kept with you: %d other uncommitted file(s): %s\n", len(kept), clipList(kept, 8))
 			}
 			if len(withKept) > 0 {
-				fmt.Fprintf(w, "   %s ran with uncommitted content that would not be handed over. The package would not quote their output, but %s could read each run's recorded output (vhwb show %s) as for any run you did not keep private (run --private)\n", clipList(withKept, 8), view.LineSafe(b.To), withKept[0])
+				fmt.Fprintf(w, "   %s ran with uncommitted content that would not be handed over. The package quotes no output, but %s could read each run's recorded output (vhwb show %s), which may show that content, as for any run you did not keep private (run --private)\n", clipList(withKept, 8), view.LineSafe(b.To), withKept[0])
 			}
 			fmt.Fprintf(w, "   On commit %s, for %s under objective r%d, to %s (%s)%s.\n", short(b.Head), b.Work, b.Rev, view.LineSafe(b.To), view.LineSafe(b.Purpose), briefNote(b.Brief))
+			fmt.Fprintf(w, "   Token %s binds, once, the patch above and the commit, work item, objective revision, receiver, purpose and brief on the line above. The rest of the package is written when you confirm, from what is recorded then: a run or note added in between is in it.\n", b.token)
 			if line, ok := shellLine(confirm); ok {
-				fmt.Fprintf(w, "   To hand over exactly this (token %s confirms all of the above, once):\n     %s\n", b.token, line)
+				fmt.Fprintf(w, "   To hand over these files:\n     %s\n", line)
 			} else {
-				fmt.Fprintf(w, "   To hand over exactly this, run the same command with --parcel %s (it confirms all of the above, once). The brief has control characters, so no line to paste is printed; --json gives the command as a list.\n", b.token)
+				fmt.Fprintf(w, "   To hand over these files, run the same command with --parcel %s. The brief has control characters, so no line to paste is printed; --json gives the command as a list.\n", b.token)
 			}
 		})
 	}

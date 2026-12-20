@@ -11,13 +11,13 @@ import (
 	"github.com/vhqtvn/vh-workbench/internal/store"
 )
 
-// A confirmation token stands for everything the preview showed: the
-// files, the commit they sit on, the work item, the objective revision, the
-// receiver, the purpose and the brief; and it is used once. A commit made
+// A confirmation token stands for what the preview names: the files, the
+// commit they sit on, the work item, the objective revision, the receiver,
+// the purpose and the brief; and it is used once. A commit made
 // between preview and confirmation (which could carry a change the preview
 // said would stay with the sender) creates nothing; so does the same token
 // for another receiver or brief, or a second time.
-func TestAConfirmationTokenStandsForWholePreviewOnce(t *testing.T) {
+func TestAConfirmationTokenBindsWhatItNamesOnce(t *testing.T) {
 	e := newEnv(t)
 	dir := e.project("p", "x")
 	write(t, filepath.Join(dir, "case.txt"), "case\n")
