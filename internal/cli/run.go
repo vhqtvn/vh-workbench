@@ -729,6 +729,7 @@ func showItem(c *ctx, args []string) error {
 			Reconciliations []store.Reconciliation `json:"reconciliations"`
 			Since           view.Since             `json:"since"`
 		}{r, recs, later}
+		v.Result.Source = c.scopeSource(s, r.Author, r.Source)
 		return c.emit(v, func(w io.Writer) {
 			fmt.Fprintf(w, "%s  [%s] by %s on %s at %s\nanswers objective r%d (objective was r%d when it arrived)\nsource %s (%s relative to the assignment)\n", r.ID, r.Status, r.Author, r.AssignmentID, r.CreatedAt, r.IntentRev, r.ReceivedIntentRev, r.Source.Short(), r.SourceRelation)
 			if len(recs) == 0 {

@@ -180,11 +180,25 @@ func (s *Store) AddResult(r Result) (out Result, duplicate bool, err error) {
 		if err != nil {
 			return notFound("assignment", r.AssignmentID, err)
 		}
+		if r.Author == "" {
+			r.Author = a.Participant
+		}
+		// A delivery is the same one only from the same author: identical
+		// words from someone else are their own report, and are never
+		// answered with another author's record.
 		q := `SELECT ` + resultCols + ` FROM result r JOIN assignment a ON a.id=r.assignment_id WHERE r.assignment_id=? AND `
 		prev, err := scanResult(tx.QueryRow(q+`r.delivery_key=?`, r.AssignmentID, r.DeliveryKey))
+		if err == nil && prev.Author != r.Author {
+			if !keyless {
+				return fmt.Errorf("delivery key %q is already used on %s by another author; nothing was recorded: deliver under another --key", r.DeliveryKey, r.AssignmentID)
+			}
+			r.DeliveryKey = "content:" + r.ContentSHA[:16] + "@" + authorTag(r.Author)
+			prev, err = scanResult(tx.QueryRow(q+`r.delivery_key=?`, r.AssignmentID, r.DeliveryKey))
+		}
 		if err == sql.ErrNoRows && keyless {
-			// Without a key, identical content is the same delivery whatever key the first one used.
-			prev, err = scanResult(tx.QueryRow(q+`r.content_sha=? ORDER BY r.created_at LIMIT 1`, r.AssignmentID, r.ContentSHA))
+			// Without a key, identical content from the same author is the
+			// same delivery whatever key the first one used.
+			prev, err = scanResult(tx.QueryRow(q+`r.content_sha=? AND r.author=? ORDER BY r.created_at LIMIT 1`, r.AssignmentID, r.ContentSHA, r.Author))
 		}
 		if err == nil {
 			if prev.ContentSHA == r.ContentSHA {
@@ -203,9 +217,6 @@ func (s *Store) AddResult(r Result) (out Result, duplicate bool, err error) {
 			return err
 		}
 		r.WorkID, r.IntentRev, r.ReceivedIntentRev, r.CreatedAt = a.WorkID, a.IntentRev, cur.Rev, s.now()
-		if r.Author == "" {
-			r.Author = a.Participant
-		}
 		_, err = tx.Exec(`INSERT INTO result(id,assignment_id,work_id,author,status,body,delivery_key,content_sha,source,source_relation,received_intent_rev,created_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`,
 			r.ID, r.AssignmentID, r.WorkID, r.Author, r.Status, r.Body, r.DeliveryKey, r.ContentSHA, js(r.Source), r.SourceRelation, r.ReceivedIntentRev, r.CreatedAt)
 		out = r
@@ -331,4 +342,10 @@ func (s *Store) Reconciliations(workID string) ([]Reconciliation, error) {
 		out = append(out, c)
 	}
 	return out, rows.Err()
+}
+
+// authorTag keeps keyless delivery keys of different authors apart.
+func authorTag(author string) string {
+	sum := sha256.Sum256([]byte(author))
+	return hex.EncodeToString(sum[:4])
 }

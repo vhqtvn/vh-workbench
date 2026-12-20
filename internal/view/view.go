@@ -340,6 +340,11 @@ func Load(st *store.Store, workID string) (*Facts, error) {
 // that tree.
 func (o *Overview) ScopeSources(reader string) {
 	o.Source = o.Source.WithoutFiles()
+	for i := range o.Results {
+		if o.Results[i].Author != reader {
+			o.Results[i].Source = o.Results[i].Source.WithoutFiles()
+		}
+	}
 	for i := range o.Executions {
 		x := &o.Executions[i]
 		if x.Actor == reader {
