@@ -34,6 +34,10 @@ type Snapshot struct {
 	Files map[string]string `json:"files,omitempty"`
 	// FilesWithheld: Files were left out for this reader (WithoutFiles).
 	FilesWithheld bool `json:"files_withheld,omitempty"`
+	// Modes: the states in Files carry the executable bit (":x"). Snapshots
+	// recorded before that have content only: whether a file was executable
+	// then is not known, and is not guessed.
+	Modes bool `json:"modes,omitempty"`
 }
 
 const maxFiles = 400
@@ -90,7 +94,7 @@ func Take(dir string) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, nil
 	}
-	s := Snapshot{Git: true, Root: strings.TrimSpace(top)}
+	s := Snapshot{Git: true, Root: strings.TrimSpace(top), Modes: true}
 	cd, err := run(dir, "rev-parse", "--git-common-dir")
 	if err != nil {
 		return s, err
@@ -186,8 +190,10 @@ func pathState(root, rel string) string {
 	}
 	// The executable bit is part of what git hands over (mode 100755
 	// against 100644): a script that runs and one that is refused with 126
-	// are not the same source. The content hash stays first, unchanged.
-	if fi.Mode().Perm()&0o111 != 0 {
+	// are not the same source. Git reads the owner's bit only (0655 is
+	// 100644 to it, and its owner cannot run it). The content hash stays
+	// first, unchanged.
+	if fi.Mode().Perm()&0o100 != 0 {
 		return hex.EncodeToString(h.Sum(nil)) + ":x"
 	}
 	return hex.EncodeToString(h.Sum(nil))

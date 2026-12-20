@@ -8,6 +8,7 @@
 package handoff
 
 import (
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -452,6 +453,8 @@ func executions(o *view.Overview, tails, ind bool, opt Options) []item {
 			src = "source not tracked"
 		case onGiven(e.Source, o.Source):
 			matched = true
+		case modeUnknown(e.Source, o.Source):
+			src = "on the commit handed over, with the same file contents; whether their executable bits matched was not recorded then"
 		case keptOnly(e.Source, o.Source):
 			src = "on the commit handed over, with uncommitted changes that were not handed over"
 		default:
@@ -617,19 +620,68 @@ func RunsWithKept(o *view.Overview, given gitx.Snapshot) []string {
 // over, and in the receiver's tree after git apply, it is simply deleted.
 // The index is not part of what is handed over, so that mark is ignored.
 func onGiven(run, given gitx.Snapshot) bool {
-	if run.SameSource(given) {
+	if noModes(run) {
+		return false // see modeUnknown
+	}
+	return run.SameSource(given) || sameFiles(run, given, content)
+}
+
+// modeUnknown: recorded before snapshots carried the executable bit, the
+// run had the commit and the contents handed over; whether a file's mode was
+// the one handed over is not known, so it is not called the same source.
+func modeUnknown(run, given gitx.Snapshot) bool {
+	if !noModes(run) {
+		return false
+	}
+	if run.Files == nil { // too many paths to list: the fingerprint is all there is
+		return run.Git && given.Git && run.Head == given.Head && run.DirtyHash == given.DirtyHash
+	}
+	return sameFiles(run, given, func(st string) string { return stripX(content(st)) })
+}
+
+// noModes: the run's uncommitted files include one whose executable bit was
+// not recorded (a snapshot from before modes were).
+func noModes(run gitx.Snapshot) bool {
+	if !run.Git || !run.Dirty || run.Modes {
+		return false
+	}
+	if run.Files == nil {
 		return true
 	}
+	for _, st := range run.Files {
+		if isContent(content(st)) {
+			return true
+		}
+	}
+	return false
+}
+
+// isContent: a regular file's state (its content hash), as opposed to a
+// deletion, a symlink or a nested repository, which have no executable bit.
+func isContent(st string) bool {
+	h := stripX(st)
+	if len(h) != 64 {
+		return false
+	}
+	_, err := hex.DecodeString(h)
+	return err == nil
+}
+
+// sameFiles: same commit and, path by path, the same state once norm is
+// applied to both sides.
+func sameFiles(run, given gitx.Snapshot, norm func(string) string) bool {
 	if !run.Git || !given.Git || run.Head != given.Head || run.Files == nil || given.Files == nil || len(run.Files) != len(given.Files) {
 		return false
 	}
 	for p, st := range run.Files {
-		if g, ok := given.Files[p]; !ok || g != content(st) {
+		if g, ok := given.Files[p]; !ok || norm(g) != norm(st) {
 			return false
 		}
 	}
 	return true
 }
+
+func stripX(st string) string { return strings.TrimSuffix(st, ":x") }
 
 // content is a recorded path state without a rename's origin mark.
 func content(st string) string {
@@ -646,10 +698,14 @@ func keptOnly(run, given gitx.Snapshot) bool {
 	if !run.Git || !given.Git || run.Head != given.Head || run.Files == nil || !run.Dirty {
 		return false
 	}
+	norm := content
+	if noModes(run) { // compare what was recorded: content
+		norm = func(st string) string { return stripX(content(st)) }
+	}
 	extra := false
 	for p, st := range run.Files {
 		if g, ok := given.Files[p]; ok {
-			if g != content(st) {
+			if norm(g) != norm(st) {
 				return false
 			}
 		} else {

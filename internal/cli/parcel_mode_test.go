@@ -53,3 +53,42 @@ func TestTheExecutableBitIsPartOfTheSourceHandedOver(t *testing.T) {
 	os.Chmod(script, 0o644)
 	mustContain(t, e.fails(3, dir, append(args, "--parcel", str(pre, "token"))...), "changed since the preview: the files: check.sh")
 }
+
+// Git hands over the owner's executable bit and nothing else of the mode:
+// 0655 is 100644 to it (and its owner cannot run it), 0700 is 100755. A
+// run is on the source handed over when its file had the bit the receiver
+// gets, whatever the group and other bits were.
+func TestTheOwnersExecutableBitIsWhatGitHandsOver(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("sender", "x")
+	git(t, dir, "config", "core.filemode", "true")
+	p := filepath.Join(dir, "check.sh")
+	write(t, p, "#!/bin/sh\nexit 0\n")
+	modes := []os.FileMode{0o644, 0o655, 0o700, 0o755} // X2..X5
+	for _, m := range modes {
+		os.Chmod(p, m)
+		if st, err := os.Stat(p); err != nil || st.Mode().Perm() != m {
+			t.Skip("filesystem does not keep modes")
+		}
+		e.run(dir, "run", "--", "./check.sh")
+	}
+	ids := []string{"X2", "X3", "X4", "X5"}
+	for _, final := range []os.FileMode{0o755, 0o655} {
+		os.Chmod(p, final)
+		args := []string{"handoff", "W1", "--to", "agent:next", "--budget", "100000", "--include", "check.sh"}
+		sent := e.js(dir, append(args, "--parcel", str(e.js(dir, args...), "token"))...)
+		patch := e.ok(dir, "show", str(sent, "assignment", "id"), "--patch")
+		want := "new file mode 100644"
+		if final&0o100 != 0 {
+			want = "new file mode 100755"
+		}
+		mustContain(t, patch, want)
+		l := runLines(t, str(sent, "package"), ids...)
+		for i, m := range modes {
+			on := kindOf(t, l[ids[i]]) == onGiven
+			if on != (m&0o100 == final&0o100) {
+				t.Errorf("handed over at %o, the run at %o:\n%s", final, m, l[ids[i]])
+			}
+		}
+	}
+}

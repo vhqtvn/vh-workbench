@@ -215,7 +215,7 @@ func noIndex(root, p string) ([]byte, error) {
 // same commit, with only the parcel's files counted as uncommitted. A
 // receiver who applies the parcel to that commit has this exact source.
 func (s Snapshot) Restrict(p Parcel) Snapshot {
-	r := Snapshot{Git: s.Git, Root: s.Root, CommonDir: s.CommonDir, Head: s.Head, Branch: s.Branch}
+	r := Snapshot{Git: s.Git, Root: s.Root, CommonDir: s.CommonDir, Head: s.Head, Branch: s.Branch, Modes: s.Modes}
 	if len(p.Files) == 0 {
 		return r
 	}

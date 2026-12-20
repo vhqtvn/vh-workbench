@@ -85,7 +85,12 @@ always send the base they showed.
 `gitx.Snapshot` = commit id + branch *label* + every uncommitted path
 (modified, deleted, untracked) with a hash of its content and, for an
 executable file, its executable bit (git hands the bit over; a script that
-runs and one refused with 126 are not the same source). Assignments,
+runs and one refused with 126 are not the same source). The bit is the
+owner's, as Git reads it: 0655 is not executable, 0700 is. Snapshots
+recorded before the bit was have content only (no `modes`); a package does
+not call such a run the source handed over, it says the contents matched
+and the bits were not recorded. Elsewhere such a snapshot still compares by
+content. Assignments,
 results, executions and attachments each store one. Two snapshots are the
 same source only if all of that matches, and `gitx.Changed` can name the
 files in which they differ — which is what makes "this evidence is from
