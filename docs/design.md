@@ -105,10 +105,12 @@ the files cannot pair them with another commit, objective or brief, and a
 token cannot be made without its preview. What a patch cannot reproduce
 is refused before anything is made: a path with a control character, a
 file Git converts when storing it or when `git apply` writes it (line
-endings, ident, filters, encodings, `core.autocrlf`; `text=auto` alone on
-LF files is fine), an uncommitted `.gitattributes` left behind, an empty
-patch (a nested repository), a submodule's commit. Git configurations
-beyond these are not supported; `vhwb check A` after applying says whether
+endings, ident, filters, encodings, `core.autocrlf=true`; `text=auto` and
+`core.autocrlf=input` on LF files are fine), any uncommitted
+`.gitattributes` (the receiver applies under the committed rules), an empty
+patch (a nested repository), a submodule's commit. A CRLF file under `eol=crlf` is refused
+too, though applying would give it back. Git configurations beyond these
+are not supported; `vhwb check A` after applying says whether
 the receiver has the source. Naming a symlink hands over the link. The
 assignment's source is then the commit plus the chosen files, which is what a
 receiver has after `git apply` on that commit; the sender's other uncommitted

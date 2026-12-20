@@ -27,9 +27,22 @@ func TestWhatGitApplyWouldWriteOtherwiseIsRefused(t *testing.T) {
 	mustContain(t, e.fails(2, dir, "handoff", "--to", "agent:r", "--include", "v.id"), "v.id cannot be handed over: its git attribute ident=set")
 	e.ok(dir, "handoff", "--to", "agent:r", "--include", "plain.txt")
 
-	write(t, filepath.Join(dir, ".gitattributes"), "*.txt text eol=lf\n")
-	mustContain(t, e.fails(2, dir, "handoff", "--to", "agent:r", "--include", "plain.txt"), ".gitattributes is uncommitted and not among the files handed over")
-	e.ok(dir, "handoff", "--to", "agent:r", "--include", "plain.txt", "--include", ".gitattributes")
+	// core.autocrlf=input converts only when storing: a LF file goes.
+	git(t, dir, "config", "core.autocrlf", "input")
+	e.ok(dir, "handoff", "--to", "agent:r", "--include", "plain.txt")
+	git(t, dir, "config", "core.autocrlf", "true")
+	mustContain(t, e.fails(2, dir, "handoff", "--to", "agent:r", "--include", "plain.txt"), "core.autocrlf=true converts line endings")
+	git(t, dir, "config", "--unset", "core.autocrlf")
+	// A text file that merely mentions a submodule line is a text file.
+	write(t, filepath.Join(dir, "fixture.diff"), "-Subproject commit 0123456789012345678901234567890123456789\n")
+	e.ok(dir, "handoff", "--to", "agent:r", "--include", "fixture.diff")
+
+	// An uncommitted .gitattributes, kept or handed over: the receiver
+	// applies under the committed rules, so it is committed first.
+	write(t, filepath.Join(dir, ".gitattributes"), "# none\n")
+	for _, inc := range [][]string{{"--include", "plain.txt"}, {"--include", "plain.txt", "--include", ".gitattributes"}} {
+		mustContain(t, e.fails(2, dir, append([]string{"handoff", "--to", "agent:r"}, inc...)...), ".gitattributes is uncommitted, and a receiver applies a patch under the committed rules")
+	}
 
 	e2 := newEnv(t)
 	d2 := e2.project("p", "x")

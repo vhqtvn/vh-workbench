@@ -10,7 +10,6 @@ import (
 	"os/exec"
 	"path"
 	"path/filepath"
-	"regexp"
 	"sort"
 	"strings"
 )
@@ -156,7 +155,7 @@ func MakeParcel(root string, files []string) (Parcel, error) {
 		if len(d) == 0 {
 			return Parcel{}, fmt.Errorf("%s %w: a patch of it is empty (a nested repository, or a change git does not show as a diff); commit it or leave it out", f, ErrCannotCarry)
 		}
-		if gitlink.Match(d) {
+		if isGitlink(root, f) {
 			return Parcel{}, fmt.Errorf("%s %w: it is a submodule's commit, which git apply does not move in a working tree; commit it, or name the commit in the brief", f, ErrCannotCarry)
 		}
 		if err := asStored(root, f); err != nil {
@@ -317,7 +316,11 @@ func asStored(root, f string) error {
 	return nil
 }
 
-var gitlink = regexp.MustCompile(`(?m)^[-+]Subproject commit `)
+// isGitlink: the path is a submodule's commit in the index (mode 160000).
+func isGitlink(root, f string) bool {
+	out, err := run(root, "ls-files", "-s", "--", ":(literal)"+f)
+	return err == nil && strings.HasPrefix(out, "160000 ")
+}
 
 // asApplied refuses a file git would convert when the receiver applies the
 // patch (line endings set by attributes or configuration, ident expansion,
@@ -325,6 +328,10 @@ var gitlink = regexp.MustCompile(`(?m)^[-+]Subproject commit `)
 // bytes than the sender's. "text" or "text=auto" alone converts nothing on
 // apply where the line ending is LF, and is allowed.
 func asApplied(root, f string) error {
+	fi, err := os.Lstat(filepath.Join(root, f))
+	if err != nil || !fi.Mode().IsRegular() {
+		return nil // deleted, or a symlink: nothing is converted
+	}
 	out, err := run(root, "check-attr", "-z", "eol", "ident", "filter", "working-tree-encoding", "text", "--", f)
 	if err != nil {
 		return fmt.Errorf("%s: cannot read its git attributes: %w", f, err)
@@ -344,11 +351,13 @@ func asApplied(root, f string) error {
 			return fmt.Errorf("%s %w: its git attribute %s=%s makes git apply write other bytes than yours; commit it instead", f, ErrCannotCarry, attr, val)
 		}
 	}
-	if text != "unset" {
+	if text != "unset" && !binary(filepath.Join(root, f)) {
+		// core.autocrlf=input converts only when storing, which asStored
+		// has checked; true, and core.eol=crlf, convert when git writes.
 		for _, k := range []string{"core.autocrlf", "core.eol"} {
 			v, _ := run(root, "config", "--get", k)
 			v = strings.ToLower(strings.TrimSpace(v))
-			if (k == "core.autocrlf" && (v == "true" || v == "input")) || (k == "core.eol" && v == "crlf") {
+			if (k == "core.autocrlf" && v == "true") || (k == "core.eol" && v == "crlf") {
 				return fmt.Errorf("%s %w: %s=%s converts line endings when git writes or stores it; commit it instead", f, ErrCannotCarry, k, v)
 			}
 		}
@@ -356,17 +365,26 @@ func asApplied(root, f string) error {
 	return nil
 }
 
-// keptRules refuses a parcel when a .gitattributes that is uncommitted
-// would stay with the sender: the receiver would apply under other rules.
+// keptRules refuses a parcel while a .gitattributes is uncommitted: the
+// receiver applies the patch under the committed rules, whether the change
+// to them is handed over or kept, and the checks above read the sender's.
 func keptRules(dirty map[string]string, chosen []string) error {
-	in := map[string]bool{}
-	for _, f := range chosen {
-		in[f] = true
-	}
 	for p := range dirty {
-		if path.Base(p) == ".gitattributes" && !in[p] {
-			return fmt.Errorf("%s is uncommitted and not among the files handed over, so the receiver would apply them under other rules; commit it or hand it over too: %w", p, ErrCannotCarry)
+		if path.Base(p) == ".gitattributes" {
+			return fmt.Errorf("%s is uncommitted, and a receiver applies a patch under the committed rules, not these; commit it first: %w", p, ErrCannotCarry)
 		}
 	}
 	return nil
+}
+
+// binary is git's test: a NUL in the first 8000 bytes.
+func binary(p string) bool {
+	f, err := os.Open(p)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b := make([]byte, 8000)
+	n, _ := f.Read(b)
+	return bytes.IndexByte(b[:n], 0) >= 0
 }
