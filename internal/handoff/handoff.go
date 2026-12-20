@@ -39,6 +39,11 @@ type Options struct {
 	References []string
 	// PatchErr: the working tree was dirty and its diff could not be kept.
 	PatchErr error
+	// Parcel is the uncommitted change the sender chose to hand over (nil:
+	// none). Withheld: the sender's tree had uncommitted changes that are
+	// not in it.
+	Parcel   *gitx.Parcel
+	Withheld bool
 	// Owner is the project owner's actor name: an objective recorded under
 	// it is labelled as the owner's; any other author is named as such.
 	Owner string
@@ -142,6 +147,12 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 
 	fmt.Fprintf(&b, "## Source\n\n- Workspace: `%s`\n- Prepared against: `%s`\n", a.Source.Root, a.Source.Short())
 	switch {
+	case opt.Parcel != nil && a.PatchSHA != "":
+		fmt.Fprintf(&b, "- Uncommitted changes handed over with this assignment — %d file(s), whole files, chosen by the sender:\n", len(opt.Parcel.Files))
+		for _, f := range opt.Parcel.Files {
+			fmt.Fprintf(&b, "  - `%s` (%s)\n", view.ClipLine(f.Path, 300), statusWord(f.Status))
+		}
+		fmt.Fprintf(&b, "  Get them with `vhwb show %s --patch`; on the commit above, `git apply` of that patch gives exactly this source.\n", a.ID)
 	case a.Source.Dirty && a.PatchSHA != "":
 		fmt.Fprintf(&b, "- The working tree had uncommitted changes at handoff (%d untracked file(s)); the tracked diff is kept: `vhwb show %s --patch`\n", a.Source.Untracked, a.ID)
 	case a.Source.Dirty:
@@ -150,6 +161,9 @@ func Render(o *view.Overview, a store.Assignment, opt Options) (string, Manifest
 			why = "capturing it failed: " + view.Clip(opt.PatchErr.Error(), 200)
 		}
 		fmt.Fprintf(&b, "- The working tree had uncommitted changes at handoff (%d untracked file(s)). The diff was NOT kept (%s); only a fingerprint of each changed file is recorded, so this exact source cannot be restored from the workbench.\n", a.Source.Untracked, why)
+	}
+	if opt.Withheld {
+		b.WriteString("- The sender also had uncommitted changes that were not handed over; they are not part of this assignment. If you need something that is not here, ask for it in your report.\n")
 	}
 	if a.Source.Branch != "" {
 		b.WriteString("- The branch name is a label and may move; the commit id above is what this assignment means.\n")
@@ -508,6 +522,19 @@ func otherAssignments(o *view.Overview, self string) []item {
 	return out
 }
 
+func statusWord(code string) string {
+	switch {
+	case code == "??":
+		return "new file"
+	case strings.Contains(code, "D"):
+		return "deleted"
+	case strings.Contains(code, "A"):
+		return "added"
+	default:
+		return "changed"
+	}
+}
+
 func short(s string) string {
 	if len(s) > 12 {
 		return s[:12]
@@ -524,6 +551,11 @@ type Request struct {
 	// (*store.RevisionConflict, no assignment) unless that revision is the
 	// one the package states and is still current when it is published.
 	ExpectRev int
+	// Parcel is the uncommitted change to hand over, as the sender saw it
+	// (gitx.MakeParcel). Without one, nothing uncommitted is handed over:
+	// the assignment means the commit, and the package says the sender
+	// kept other changes.
+	Parcel *gitx.Parcel
 	// Pause, if set, is called at named points ("loaded", "stored") so a
 	// test can let other writers act at exactly that moment.
 	Pause func(step string)
@@ -567,18 +599,35 @@ func CreateWithManifest(s *workspace.Session, r Request) (store.Assignment, stri
 		return a, "", m, fmt.Errorf("an assignment needs a participant (--to)")
 	}
 	var patchErr error
+	withheld := false
+	if r.Parcel != nil && len(r.Parcel.Files) > 0 {
+		var sha string
+		if sha, _, patchErr = s.Artifacts.PutBytes(r.Parcel.Bytes); patchErr != nil {
+			return a, "", m, fmt.Errorf("keeping the chosen changes failed; no assignment was made: %w", patchErr)
+		}
+		a.PatchSHA = sha
+	}
 	if snap.Git && snap.Dirty {
-		// A commit id says nothing about uncommitted work; keep the diff.
-		// If it cannot be kept the package says so instead of pointing at it.
-		var patch []byte
-		if patch, patchErr = gitx.Patch(snap.Root); patchErr == nil {
-			var sha string
-			if sha, _, patchErr = s.Artifacts.PutBytes(patch); patchErr == nil {
-				a.PatchSHA = sha
+		// What the receiver gets is the commit plus the parcel; that is the
+		// source this assignment means. The rest of the sender's tree is
+		// neither sent nor described.
+		p := gitx.Parcel{}
+		if r.Parcel != nil {
+			p = *r.Parcel
+		}
+		in := map[string]bool{}
+		for _, f := range p.Files {
+			in[f.Path] = true
+		}
+		withheld = snap.Files == nil
+		for f := range snap.Files {
+			if !in[f] {
+				withheld = true
 			}
 		}
+		a.Source = snap.Restrict(p)
 	}
-	opt := Options{Budget: r.Budget, PatchErr: patchErr, Owner: s.Config.Owner, OutputTail: func(e store.Execution, n int) string {
+	opt := Options{Budget: r.Budget, PatchErr: patchErr, Parcel: r.Parcel, Withheld: withheld, Owner: s.Config.Owner, OutputTail: func(e store.Execution, n int) string {
 		b, err := s.Artifacts.Read(e.OutputSHA)
 		if errors.Is(err, artifact.ErrCorrupt) {
 			return "[vhwb: the captured output is corrupt in the artifact store; not included]\n"

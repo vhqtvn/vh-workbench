@@ -90,11 +90,19 @@ files in which they differ — which is what makes "this evidence is from
 earlier source" something the reader can judge instead of a bare flag (added
 after the first dogfooding run; see `dogfood.md`).
 
-When a handoff is made from a dirty tree the tracked diff is stored as an
-artifact (`vhwb show A --patch`). Untracked file *content* is hashed but not
-stored (**choice**: avoids swallowing build output; revisit if a handoff is
-ever unreproducible because of it). Staleness is per snapshot, not per
-command: vhwb does not know which files a command depended on.
+A handoff hands over the commit and nothing uncommitted unless the sender
+chooses files (**choice**, changed from keeping the whole tracked diff: a
+sender with a local fix or a private draft could not give the case without
+also giving the fix). `handoff --include PATH` previews the exact patch of
+the chosen files — whole files, new ones included — and creates nothing; the
+same command with `--parcel DIGEST` stores that patch as an artifact (`vhwb
+show A --patch`) only if it is still byte for byte the preview. The
+assignment's source is then the commit plus the chosen files, which is what a
+receiver has after `git apply` on that commit; the sender's other uncommitted
+paths are not recorded in it and the package says only that some were kept.
+Assignments made before this keep the source and patch they recorded.
+Staleness is per snapshot, not per command: vhwb does not know which files a
+command depended on.
 
 ### 4. The registry is the only authority for "this directory is that project"
 

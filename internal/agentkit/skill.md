@@ -93,6 +93,11 @@ you could not check. Reporting twice with the same content is harmless; to
 correct a report, deliver another one — both are kept.
 
 Evidence is tied to the exact source it ran on, uncommitted and untracked
-files included. `vhwb work show` and `vhwb check A7` name the files that have
+files included. An assignment means its commit plus only the uncommitted
+files the sender chose to hand over: `vhwb show A7 --patch` prints them (if
+the package lists any), `git apply` it on that commit, and `vhwb check A7`
+says whether your tree is that source. To hand work on, `vhwb handoff --to
+WHO` gives the commit alone; `--include PATH` previews the files you add and
+prints the command that confirms exactly that preview. `vhwb work show` and `vhwb check A7` name the files that have
 changed since; if files you did not touch are changing, say so in an
 observation rather than re-running until the evidence looks current.

@@ -621,7 +621,7 @@ func showItem(c *ctx, args []string) error {
 	raw := fs.Bool("raw", false, "print only the content (package text, captured output, file bytes)")
 	rng := fs.String("range", "", "for a run: print only bytes FROM:TO of its kept output (either may be empty; negative counts from the end)")
 	current := fs.Bool("current", false, "with --raw: print a changed file as it is now")
-	patch := fs.Bool("patch", false, "for an assignment: the uncommitted changes kept at handoff")
+	patch := fs.Bool("patch", false, "for an assignment: the uncommitted changes handed over with it (the files the sender chose; older assignments: the tracked diff kept then)")
 	pos, _, err := c.parse(args)
 	if err != nil {
 		return err

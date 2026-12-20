@@ -85,17 +85,22 @@ func TestDirtyWorkingTreeIsPartOfSourceIdentity(t *testing.T) {
 	dir := e.project("p", "x")
 	write(t, filepath.Join(dir, "data.txt"), "alpha\nCHANGED\n")
 	write(t, filepath.Join(dir, "untracked.txt"), "one\n")
-	a := e.js(dir, "handoff", "--to", "agent:a")
+	// Uncommitted changes go with an assignment only when the sender
+	// chooses them, after a preview, by digest.
+	pre := e.js(dir, "handoff", "--to", "agent:a", "--include", "data.txt", "--include", "untracked.txt")
+	tok := str(pre, "digest")[:16]
+	a := e.js(dir, "handoff", "--to", "agent:a", "--include", "data.txt", "--include", "untracked.txt", "--parcel", tok)
 	src := at(a, "assignment", "source")
 	if at(src, "dirty") != true || num(src, "untracked") != 1 || str(src, "dirty_hash") == "" {
 		t.Fatalf("dirty state not captured: %v", src)
 	}
-	mustContain(t, str(a, "package"), "uncommitted changes", "vhwb show A2 --patch")
-	mustContain(t, e.ok(dir, "show", "A2", "--patch"), "+CHANGED", "untracked.txt")
+	mustContain(t, str(a, "package"), "Uncommitted changes handed over", "`untracked.txt` (new file)", "vhwb show A2 --patch")
+	mustContain(t, e.ok(dir, "show", "A2", "--patch"), "+CHANGED", "untracked.txt", "+one")
 
 	// Same commit, different uncommitted content => different identity.
 	write(t, filepath.Join(dir, "untracked.txt"), "two\n")
-	b := e.js(dir, "handoff", "--to", "agent:b")
+	pre = e.js(dir, "handoff", "--to", "agent:b", "--include", ".")
+	b := e.js(dir, "handoff", "--to", "agent:b", "--include", ".", "--parcel", str(pre, "digest")[:16])
 	if str(b, "assignment", "source", "head") != str(src, "head") {
 		t.Fatal("commit changed unexpectedly")
 	}

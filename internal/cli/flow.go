@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/vhqtvn/vh-workbench/internal/gitx"
@@ -23,6 +24,9 @@ func cmdHandoff(c *ctx, args []string) error {
 	budget := fs.Int("budget", 0, "size bound in bytes for the package; optional items are left out (and named) to fit, the objective, corrections and instructions never are (default from config; use a small value for local models)")
 	outFile := fs.String("out", "", "also write the package to this file")
 	seen := fs.Int("seen", 0, "the objective revision the brief was written against: if the package would state another, no assignment is made")
+	var include multiFlag
+	fs.Var(&include, "include", "hand over the uncommitted change of this file (or of every changed file under this directory) as well; repeatable. Without --parcel this only previews: nothing is created")
+	parcelTok := fs.String("parcel", "", "with --include: the digest the preview printed; the handoff is made only if the chosen files are still exactly what you previewed")
 	pos, _, err := c.parse(args)
 	if err != nil {
 		return err
@@ -46,21 +50,52 @@ func cmdHandoff(c *ctx, args []string) error {
 	if *to == "" {
 		return usageErr("who is this for? pass --to NAME")
 	}
-	c.warnContinuity(s, s.Snapshot())
-	a, pkg, man, err := handoff.CreateWithManifest(s, handoff.Request{WorkID: id, To: *to, Purpose: *purpose, Brief: *brief, Budget: *budget, Actor: c.actor(s, ""), ExpectRev: *seen})
+	now := s.Snapshot()
+	c.warnContinuity(s, now)
+	var parcel *gitx.Parcel
+	if len(include) == 0 && *parcelTok != "" {
+		return usageErr("--parcel confirms a preview of --include; pass the same --include paths")
+	}
+	if len(include) > 0 {
+		// The command that confirms a preview names the work item and the
+		// objective revision the preview was made under, so a focus that
+		// moves or a revision that lands in between creates nothing
+		// instead of pairing these files and this brief with another.
+		again := []string{"vhwb", "handoff"}
+		if len(pos) == 0 {
+			again = append(again, id)
+		}
+		for _, a := range args {
+			if a != "--json" && a != "--json=true" {
+				again = append(again, a)
+			}
+		}
+		if *seen == 0 {
+			if in, err := s.Store.CurrentIntent(id); err == nil {
+				again = append(again, "--seen", strconv.Itoa(in.Rev))
+			}
+		}
+		p, preview, err := c.parcel(s, now, include, *parcelTok, again)
+		if err != nil || preview {
+			return err
+		}
+		parcel = &p
+	}
+	a, pkg, man, err := handoff.CreateWithManifest(s, handoff.Request{WorkID: id, To: *to, Purpose: *purpose, Brief: *brief, Budget: *budget, Actor: c.actor(s, ""), ExpectRev: *seen, Parcel: parcel})
 	if err != nil {
 		return err
 	}
+	kept := keptBack(now, parcel)
 	if w, err := s.Store.Work(id); err == nil && (w.Status == "parked" || w.Status == "closed") {
 		fmt.Fprintf(c.errw, "warning: %s is %s; the package says so (vhwb work reopen %s to make it current)\n", id, w.Status, id)
 	}
 	snap := a.Source
-	if snap.Dirty && a.PatchSHA == "" {
-		fmt.Fprintf(c.errw, "warning: the working tree has uncommitted changes and their diff could not be kept; the package says so\n")
-	}
 	// The assignment exists from here on, whatever happens to the copy on
 	// disk: every outcome below names it and how to get its package again.
-	v := map[string]any{"assignment": a, "package": pkg, "manifest": man}
+	v := map[string]any{"assignment": a, "package": pkg, "manifest": man, "kept_back": kept}
+	if parcel != nil {
+		v["handed_over"] = parcel.Files
+	}
 	var exportErr error
 	if *outFile != "" {
 		p := *outFile
@@ -79,6 +114,12 @@ func cmdHandoff(c *ctx, args []string) error {
 	return c.emit(v, func(w io.Writer) {
 		fmt.Fprint(w, pkg)
 		fmt.Fprintf(c.errw, "\n-- %s created for %s (%d bytes, objective r%d, source %s). Reprint: vhwb show %s --raw\n", a.ID, a.Participant, len(pkg), a.IntentRev, snap.Short(), a.ID)
+		if parcel != nil {
+			fmt.Fprintf(c.errw, "-- handed over with it: the uncommitted change of %d file(s) you previewed (%s)\n", len(parcel.Files), parcel.Digest[:16])
+		}
+		if len(kept) > 0 {
+			fmt.Fprintf(c.errw, "-- kept with you, not in %s: %d uncommitted file(s): %s\n   To hand some over, preview first: vhwb handoff ... --include PATH\n", a.ID, len(kept), clipList(kept, 8))
+		}
 		if man.Overrun > 0 {
 			fmt.Fprintf(c.errw, "-- over the budget: %d bytes for a budget of %d (%d over); only text that is never cut is in it\n", man.Size, man.Budget, man.Overrun)
 		}
@@ -86,6 +127,140 @@ func cmdHandoff(c *ctx, args []string) error {
 			fmt.Fprintf(c.errw, "-- %s WAS created, but the package could not be written to %s: %v\n   Write it from the store instead of running handoff again (that would create a second assignment):\n   vhwb show %s --raw > %s\n", a.ID, *outFile, exportErr, a.ID, *outFile)
 		}
 	})
+}
+
+// parcel resolves --include to a parcel. Without a digest it prints the
+// preview and reports preview=true: nothing is created. With one, the
+// parcel is rebuilt now and must be byte for byte what was previewed.
+func (c *ctx) parcel(s *workspace.Session, now gitx.Snapshot, include []string, tok string, again []string) (gitx.Parcel, bool, error) {
+	if !now.Git {
+		return gitx.Parcel{}, false, usageErr("--include hands over uncommitted changes of a Git working tree; this workspace is not one")
+	}
+	dirty, err := gitx.Dirty(now.Root)
+	if err != nil {
+		return gitx.Parcel{}, false, err
+	}
+	var names []string
+	for _, in := range include {
+		names = append(names, rootRel(now.Root, c.cwd(), in))
+	}
+	files, err := gitx.Choose(dirty, names)
+	if err != nil {
+		return gitx.Parcel{}, false, usageErr("--include %v; `git status` lists what is uncommitted", err)
+	}
+	p, err := gitx.MakeParcel(now.Root, files)
+	if err != nil {
+		return gitx.Parcel{}, false, err
+	}
+	// Its header (paths and content fingerprints, no content) is kept so a
+	// later confirmation can say which file changed since.
+	prev := filepath.Join(filepath.Dir(s.Artifacts.Dir), "previews")
+	if os.MkdirAll(prev, 0o700) == nil {
+		os.WriteFile(filepath.Join(prev, p.Digest[:16]), gitx.HeaderOf(p.Bytes), 0o600)
+	}
+	if tok == "" {
+		kept := keptBack(now, &p)
+		confirm := append(again, "--parcel", p.Digest[:16])
+		return p, true, c.emit(map[string]any{"preview": true, "created": false, "files": p.Files, "digest": p.Digest, "patch": string(p.Bytes), "kept_back": kept, "confirm": confirm}, func(w io.Writer) {
+			w.Write(p.Bytes)
+			fmt.Fprintf(w, "\n-- PREVIEW: nothing was created. Only these %d file(s) would be handed over, whole, as shown above:\n", len(p.Files))
+			for _, f := range p.Files {
+				fmt.Fprintf(w, "     %-8s %s\n", statusWord(f.Status), view.LineSafe(f.Path))
+			}
+			if len(kept) > 0 {
+				fmt.Fprintf(w, "   Kept with you: %d other uncommitted file(s): %s\n", len(kept), clipList(kept, 8))
+			}
+			fmt.Fprintf(w, "   To hand over exactly these files with this command's work item, objective revision, receiver and brief:\n     %s\n", view.QuoteArgv(confirm))
+		})
+	}
+	if len(tok) < 12 {
+		return p, false, usageErr("--parcel takes the digest the preview printed (16 characters)")
+	}
+	if strings.HasPrefix(p.Digest, strings.ToLower(tok)) {
+		return p, false, nil
+	}
+	what := "the chosen files are not what the preview showed"
+	tok = strings.ToLower(tok)
+	if len(tok) > 16 {
+		tok = tok[:16]
+	}
+	if b, err := os.ReadFile(filepath.Join(filepath.Dir(s.Artifacts.Dir), "previews", filepath.Base(tok))); err == nil {
+		if d := gitx.Differ(gitx.Parcel{Files: gitx.ParcelHeader(b)}, p); len(d) > 0 {
+			what = "changed since the preview: " + clipList(d, 8)
+		}
+	} else {
+		what += " (that digest is not one this workbench previewed)"
+	}
+	return p, false, &exitError{3, fmt.Errorf("nothing was handed over: %s. Preview again (the same command without --parcel), look, then confirm the new digest", what)}
+}
+
+// keptBack lists the uncommitted paths of the sender's tree that are not in
+// the parcel: what stays with the sender.
+func keptBack(now gitx.Snapshot, p *gitx.Parcel) []string {
+	in := map[string]bool{}
+	if p != nil {
+		for _, f := range p.Files {
+			in[f.Path] = true
+		}
+	}
+	out := []string{}
+	if now.Git && now.Dirty {
+		dirty, err := gitx.Dirty(now.Root)
+		if err != nil {
+			return out
+		}
+		for f := range dirty {
+			if !in[f] {
+				out = append(out, f)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func rootRel(root, cwd, p string) string {
+	if !filepath.IsAbs(p) {
+		p = filepath.Join(cwd, p)
+	}
+	if r, err := filepath.EvalSymlinks(p); err == nil {
+		p = r
+	} else if d, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+		p = filepath.Join(d, filepath.Base(p)) // a deleted file
+	}
+	rr := root
+	if r, err := filepath.EvalSymlinks(root); err == nil {
+		rr = r
+	}
+	rel, err := filepath.Rel(rr, p)
+	if err != nil || strings.HasPrefix(rel, "..") {
+		return p // outside the tree: Choose will say it is not a change
+	}
+	return filepath.ToSlash(rel)
+}
+
+func statusWord(code string) string {
+	switch {
+	case code == "??":
+		return "new"
+	case strings.Contains(code, "D"):
+		return "deleted"
+	case strings.Contains(code, "A"):
+		return "added"
+	}
+	return "changed"
+}
+
+func clipList(xs []string, n int) string {
+	var out []string
+	for i, x := range xs {
+		if i == n {
+			out = append(out, fmt.Sprintf("and %d more", len(xs)-n))
+			break
+		}
+		out = append(out, view.LineSafe(x))
+	}
+	return strings.Join(out, ", ")
 }
 
 type checkReport struct {
