@@ -92,3 +92,41 @@ func TestTheOwnersExecutableBitIsWhatGitHandsOver(t *testing.T) {
 		}
 	}
 }
+
+// With core.filemode=false Git does not read the bit of a tracked file
+// from the tree (some filesystems show every file executable, Windows
+// none): it hands over the mode in the index. A tracked file that looks
+// executable on disk arrives as 100644, and the receiver who applied the
+// patch has exactly the source handed over; a new file goes as the tree
+// shows it, as git diff does.
+func TestWithFileModeOffATrackedFilesBitIsTheIndexs(t *testing.T) {
+	e := newEnv(t)
+	dir := e.project("sender", "x")
+	git(t, dir, "config", "core.filemode", "false")
+	write(t, filepath.Join(dir, "data.txt"), "changed\n")
+	write(t, filepath.Join(dir, "new.sh"), "#!/bin/sh\nexit 0\n")
+	for _, f := range []string{"data.txt", "new.sh"} {
+		os.Chmod(filepath.Join(dir, f), 0o755)
+		if st, _ := os.Stat(filepath.Join(dir, f)); st.Mode().Perm() != 0o755 {
+			t.Skip("filesystem does not keep modes")
+		}
+	}
+	args := []string{"handoff", "--to", "agent:r", "--include", "data.txt", "--include", "new.sh"}
+	id := str(e.js(dir, append(args, "--parcel", str(e.js(dir, args...), "token"))...), "assignment", "id")
+	patch := e.ok(dir, "show", id, "--patch")
+	mustContain(t, patch, "new file mode 100755")
+	mustNotContain(t, patch, "new mode 100755")
+	clone := filepath.Join(t.TempDir(), "clone")
+	git(t, dir, "clone", "-q", dir, clone)
+	git(t, clone, "config", "core.filemode", "true")
+	e.ok(clone, "open", "--project", str(e.js(dir, "status"), "project", "id"))
+	cmd := exec.Command("git", "apply", "-")
+	cmd.Dir, cmd.Stdin = clone, strings.NewReader(patch)
+	if b, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("git apply: %v\n%s", err, b)
+	}
+	t.Setenv("VHWB_ACTOR", "agent:r")
+	if c := e.js(clone, "check", id); str(c, "source_relation") != "same" || len(list(c, "files_changed_since_handoff")) != 0 {
+		t.Fatalf("receiver: %v", c)
+	}
+}

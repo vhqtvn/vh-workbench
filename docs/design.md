@@ -86,7 +86,9 @@ always send the base they showed.
 (modified, deleted, untracked) with a hash of its content and, for an
 executable file, its executable bit (git hands the bit over; a script that
 runs and one refused with 126 are not the same source). The bit is the
-owner's, as Git reads it: 0655 is not executable, 0700 is. Snapshots
+owner's, as Git reads it: 0655 is not executable, 0700 is; with
+`core.filemode=false` a tracked file's bit is the index's, as Git hands it
+over, whatever the filesystem shows. Snapshots
 recorded before the bit was have content only (no `modes`); a package does
 not call such a run the source handed over, it says the contents matched
 and the bits were not recorded. Elsewhere such a snapshot still compares by

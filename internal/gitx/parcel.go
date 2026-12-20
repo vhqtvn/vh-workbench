@@ -135,12 +135,13 @@ func MakeParcel(root string, files []string) (Parcel, error) {
 	}
 	var buf bytes.Buffer
 	var pf []ParcelFile
+	im := indexModes(root)
 	for _, f := range files {
 		code, ok := dirty[f]
 		if !ok {
 			return Parcel{}, fmt.Errorf("%s %w (any more)", f, ErrNotChanged)
 		}
-		pf = append(pf, ParcelFile{Path: f, Status: code, State: pathState(root, f)})
+		pf = append(pf, ParcelFile{Path: f, Status: code, State: pathState(root, f, im)})
 	}
 	// The header names each file with a fingerprint of its content, so two
 	// parcels can be compared file by file from their bytes alone.

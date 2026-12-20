@@ -122,6 +122,7 @@ func Take(dir string) (Snapshot, error) {
 	}
 	s.Dirty = true
 	files := map[string]string{}
+	im := indexModes(s.Root)
 	toks := strings.Split(strings.TrimRight(st, "\x00"), "\x00")
 	for i := 0; i < len(toks); i++ {
 		t := toks[i]
@@ -131,12 +132,12 @@ func Take(dir string) (Snapshot, error) {
 		code, path := t[:2], t[3:]
 		if (code[0] == 'R' || code[0] == 'C') && i+1 < len(toks) {
 			i++ // the following token is the path it was renamed or copied from
-			files[toks[i]] = "origin-of:" + path + ":" + pathState(s.Root, toks[i])
+			files[toks[i]] = "origin-of:" + path + ":" + pathState(s.Root, toks[i], im)
 		}
 		if code == "??" {
 			s.Untracked++
 		}
-		files[path] = pathState(s.Root, path)
+		files[path] = pathState(s.Root, path, im)
 	}
 	paths := make([]string, 0, len(files))
 	for p := range files {
@@ -156,8 +157,8 @@ func Take(dir string) (Snapshot, error) {
 
 // pathState describes the content at one path so that any change to it
 // changes the description. Each path stands alone: one unreadable file does
-// not hide changes to the others.
-func pathState(root, rel string) string {
+// not hide changes to the others. im is indexModes(root).
+func pathState(root, rel string, im map[string]bool) string {
 	p := filepath.Join(root, rel)
 	fi, err := os.Lstat(p)
 	switch {
@@ -193,10 +194,38 @@ func pathState(root, rel string) string {
 	// are not the same source. Git reads the owner's bit only (0655 is
 	// 100644 to it, and its owner cannot run it). The content hash stays
 	// first, unchanged.
-	if fi.Mode().Perm()&0o100 != 0 {
+	x := fi.Mode().Perm()&0o100 != 0
+	if ix, tracked := im[rel]; tracked {
+		x = ix
+	}
+	if x {
 		return hex.EncodeToString(h.Sum(nil)) + ":x"
 	}
 	return hex.EncodeToString(h.Sum(nil))
+}
+
+// indexModes is nil unless core.filemode is false. Then Git does not read
+// the executable bit of a tracked file from the tree (a filesystem may show
+// every file executable, or none); the mode it hands over is the index's.
+// An untracked file is handed over as the tree shows it, so it is not here.
+func indexModes(root string) map[string]bool {
+	v, err := run(root, "config", "--bool", "core.filemode")
+	if err != nil || strings.TrimSpace(v) != "false" {
+		return nil
+	}
+	out, err := run(root, "ls-files", "-s", "-z")
+	if err != nil {
+		return nil
+	}
+	m := map[string]bool{}
+	for _, l := range strings.Split(out, "\x00") {
+		meta, path, ok := strings.Cut(l, "\t")
+		if !ok {
+			continue
+		}
+		m[path] = strings.HasPrefix(meta, "100755 ")
+	}
+	return m
 }
 
 // TopLevel returns the root of the working tree containing dir, or "" when
