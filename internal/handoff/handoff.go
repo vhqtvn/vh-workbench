@@ -486,7 +486,11 @@ func executions(o *view.Overview, tails, ind bool, opt Options) []item {
 			fmt.Fprintf(&b, "  %s %s by %s on %s: %s\n", x.ID, x.Kind, x.Author, e.ID, view.Clip(x.Body, 300))
 		}
 		failed := e.ExitCode != nil && *e.ExitCode != 0
-		if tails && failed && opt.OutputTail != nil {
+		if tails && failed && opt.OutputTail != nil && hadKept(e.Source, o.Source) {
+			// Its output may show what was not handed over; the package
+			// does not carry it (the record itself stays readable).
+			fmt.Fprintf(&b, "  (its output is not quoted here: the run had uncommitted changes that are not handed over)\n")
+		} else if tails && failed && opt.OutputTail != nil {
 			if t := opt.OutputTail(e.Execution, 1500); t != "" {
 				fmt.Fprintf(&b, "\n  ```\n  %s\n  ```\n", strings.ReplaceAll(strings.TrimSpace(t), "\n", "\n  "))
 			}
@@ -500,7 +504,7 @@ func executions(o *view.Overview, tails, ind bool, opt Options) []item {
 		}
 	}
 	if len(out) > 0 && !matched && o.Source.Git {
-		out = append([]item{{text: "- No run below is on the source handed over; what the case does there is not recorded.\n"}}, out...)
+		out = append([]item{{text: "- No run below is on the source handed over; what these commands do there is not recorded.\n"}}, out...)
 	}
 	return out
 }
@@ -541,19 +545,71 @@ func otherAssignments(o *view.Overview, self string) []item {
 	return out
 }
 
-// sameCommandHandedOver is a run of e's command, on the source handed
-// over, whose outcome differs from e's (the latest such), or nil.
+// sameCommandHandedOver is the latest finished run of e's command — the
+// same words, directory and inputs — on the source handed over, when every
+// such run ended otherwise than e; nil when e did not finish, when there is
+// none, or when one of them ended as e did (then the source handed over
+// gave both outcomes, and nothing is set beside e).
 func sameCommandHandedOver(o *view.Overview, e view.ExecView) *view.ExecView {
+	if e.State != "finished" {
+		return nil
+	}
 	var m *view.ExecView
 	for i := range o.Executions {
 		x := &o.Executions[i]
-		if x.ID != e.ID && x.SourceTracked && onGiven(x.Source, o.Source) && x.Outcome != e.Outcome && slices.Equal(x.Argv, e.Argv) && x.Cwd == e.Cwd {
-			if m == nil || store.IDNum(x.ID) > store.IDNum(m.ID) {
-				m = x
-			}
+		if x.ID == e.ID || x.State != "finished" || !x.SourceTracked || !onGiven(x.Source, o.Source) || !slices.Equal(x.Argv, e.Argv) || x.Cwd != e.Cwd || !sameInputs(x.Inputs, e.Inputs) {
+			continue
+		}
+		if x.Outcome == e.Outcome {
+			return nil
+		}
+		if m == nil || store.IDNum(x.ID) > store.IDNum(m.ID) {
+			m = x
 		}
 	}
 	return m
+}
+
+func sameInputs(a, b []store.Input) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i].SHA256 != b[i].SHA256 || a[i].Path != b[i].Path || a[i].FromRun != b[i].FromRun || a[i].Partial != b[i].Partial {
+			return false
+		}
+	}
+	return true
+}
+
+// hadKept: the run's source had uncommitted paths that are not handed over
+// (or did not record which paths it had).
+func hadKept(run, given gitx.Snapshot) bool {
+	if !run.Git || !run.Dirty {
+		return false
+	}
+	if run.Files == nil {
+		return true
+	}
+	for p := range run.Files {
+		if _, ok := given.Files[p]; !ok {
+			return true
+		}
+	}
+	return false
+}
+
+// RunsWithKept names the runs a package for this assignment lists that had
+// uncommitted changes not handed over: their recorded output is readable by
+// the receiver like any run's, though the package does not quote it.
+func RunsWithKept(o *view.Overview, given gitx.Snapshot) []string {
+	var out []string
+	for _, e := range o.Executions {
+		if e.SourceTracked && hadKept(e.Source, given) {
+			out = append(out, e.ID)
+		}
+	}
+	return out
 }
 
 // onGiven: the run's source is the source handed over, by content. A

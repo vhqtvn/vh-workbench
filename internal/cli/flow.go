@@ -86,13 +86,17 @@ func cmdHandoff(c *ctx, args []string) error {
 		return err
 	}
 	kept := keptBack(now, parcel)
+	withKept := []string{}
+	if f, err := view.Load(s.Store, id); err == nil {
+		withKept = handoff.RunsWithKept(view.Derive(s, f, a.Source, false), a.Source)
+	}
 	if w, err := s.Store.Work(id); err == nil && (w.Status == "parked" || w.Status == "closed") {
 		fmt.Fprintf(c.errw, "warning: %s is %s; the package says so (vhwb work reopen %s to make it current)\n", id, w.Status, id)
 	}
 	snap := a.Source
 	// The assignment exists from here on, whatever happens to the copy on
 	// disk: every outcome below names it and how to get its package again.
-	v := map[string]any{"assignment": a, "package": pkg, "manifest": man, "kept_back": kept}
+	v := map[string]any{"assignment": a, "package": pkg, "manifest": man, "kept_back": kept, "runs_with_kept_changes": withKept}
 	if parcel != nil {
 		v["handed_over"] = parcel.Files
 	}
@@ -119,6 +123,9 @@ func cmdHandoff(c *ctx, args []string) error {
 		}
 		if len(kept) > 0 {
 			fmt.Fprintf(c.errw, "-- kept with you, not in %s: %d uncommitted file(s): %s\n   To hand some over, preview first: vhwb handoff ... --include PATH\n", a.ID, len(kept), clipList(kept, 8))
+		}
+		if len(withKept) > 0 {
+			fmt.Fprintf(c.errw, "-- %s ran with uncommitted changes that are not handed over. The package does not quote their output, but %s can read each run's recorded output (vhwb show %s) as for any run you did not keep private (run --private)\n", clipList(withKept, 8), a.Participant, withKept[0])
 		}
 		if man.Overrun > 0 {
 			fmt.Fprintf(c.errw, "-- over the budget: %d bytes for a budget of %d (%d over); only text that is never cut is in it\n", man.Size, man.Budget, man.Overrun)
