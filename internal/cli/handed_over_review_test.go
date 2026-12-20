@@ -43,7 +43,7 @@ func TestAKeptChangeDoesNotArriveInAFailedRunsOutputTail(t *testing.T) {
 	// The sender is told the record itself stays readable.
 	args := []string{"handoff", "W1", "--to", "agent:other", "--purpose", "debug", "--include", "case.sh"}
 	_, errb, _ := e.run(dir, append(args, "--parcel", str(e.js(dir, args...), "token"))...)
-	mustContain(t, errb, "X3 ran with uncommitted changes that are not handed over", "agent:other can read each run's recorded output (vhwb show X3)")
+	mustContain(t, errb, "X3 ran with uncommitted content that is not handed over", "agent:other can read each run's recorded output (vhwb show X3)")
 }
 
 // The same argv is not the same command when each run read a different

@@ -489,10 +489,11 @@ func executions(o *view.Overview, tails, ind bool, opt Options) []item {
 			fmt.Fprintf(&b, "  %s %s by %s on %s: %s\n", x.ID, x.Kind, x.Author, e.ID, view.Clip(x.Body, 300))
 		}
 		failed := e.ExitCode != nil && *e.ExitCode != 0
-		if tails && failed && opt.OutputTail != nil && hadKept(e.Source, o.Source) {
-			// Its output may show what was not handed over; the package
-			// does not carry it (the record itself stays readable).
-			fmt.Fprintf(&b, "  (its output is not quoted here: the run had uncommitted changes that are not handed over)\n")
+		if tails && failed && opt.OutputTail != nil && o.Source.Git && src != "on the source handed over" {
+			// Only what ran on the source handed over is quoted: any other
+			// run's output may show what is not handed over (a kept file, or
+			// another version of a file that is). The record stays readable.
+			fmt.Fprintf(&b, "  (its output is not quoted here: the run was not on the source handed over)\n")
 		} else if tails && failed && opt.OutputTail != nil {
 			if t := opt.OutputTail(e.Execution, 1500); t != "" {
 				fmt.Fprintf(&b, "\n  ```\n  %s\n  ```\n", strings.ReplaceAll(strings.TrimSpace(t), "\n", "\n  "))
@@ -585,8 +586,9 @@ func sameInputs(a, b []store.Input) bool {
 	return true
 }
 
-// hadKept: the run's source had uncommitted paths that are not handed over
-// (or did not record which paths it had).
+// hadKept: the run's source had uncommitted content that is not what is
+// handed over: a path not handed over, another version of one that is, or
+// paths it did not record.
 func hadKept(run, given gitx.Snapshot) bool {
 	if !run.Git || !run.Dirty {
 		return false
@@ -594,8 +596,8 @@ func hadKept(run, given gitx.Snapshot) bool {
 	if run.Files == nil {
 		return true
 	}
-	for p := range run.Files {
-		if _, ok := given.Files[p]; !ok {
+	for p, st := range run.Files {
+		if g, ok := given.Files[p]; !ok || stripX(g) != stripX(content(st)) {
 			return true
 		}
 	}
@@ -603,7 +605,7 @@ func hadKept(run, given gitx.Snapshot) bool {
 }
 
 // RunsWithKept names the runs a package for this assignment lists that had
-// uncommitted changes not handed over: their recorded output is readable by
+// uncommitted content not handed over: their recorded output is readable by
 // the receiver like any run's, though the package does not quote it.
 func RunsWithKept(o *view.Overview, given gitx.Snapshot) []string {
 	var out []string

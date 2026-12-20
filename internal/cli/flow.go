@@ -149,7 +149,7 @@ func cmdHandoff(c *ctx, args []string) error {
 			fmt.Fprintf(c.errw, "-- kept with you, not in %s: %d uncommitted file(s): %s\n   To hand some over, preview first: vhwb handoff ... --include PATH\n", a.ID, len(kept), clipList(kept, 8))
 		}
 		if len(withKept) > 0 {
-			fmt.Fprintf(c.errw, "-- %s ran with uncommitted changes that are not handed over. The package does not quote their output, but %s can read each run's recorded output (vhwb show %s) as for any run you did not keep private (run --private)\n", clipList(withKept, 8), a.Participant, withKept[0])
+			fmt.Fprintf(c.errw, "-- %s ran with uncommitted content that is not handed over. The package does not quote their output, but %s can read each run's recorded output (vhwb show %s) as for any run you did not keep private (run --private)\n", clipList(withKept, 8), a.Participant, withKept[0])
 		}
 		if man.Overrun > 0 {
 			fmt.Fprintf(c.errw, "-- over the budget: %d bytes for a budget of %d (%d over); only text that is never cut is in it\n", man.Size, man.Budget, man.Overrun)
@@ -281,8 +281,16 @@ func (c *ctx) parcel(s *workspace.Session, now gitx.Snapshot, include []string, 
 		b.seal(s, now.Head, p)
 		b.save()
 		kept := keptBack(now, &p)
+		// Said before, not only after: which listed runs had content that
+		// is not handed over, and so whose output the receiver can read
+		// though the package does not quote it.
+		withKept := []string{}
+		if f, err := view.Load(s.Store, b.Work); err == nil {
+			given := now.Restrict(p)
+			withKept = handoff.RunsWithKept(view.Derive(s, f, given, false), given)
+		}
 		confirm := append(again, "--parcel", b.token)
-		return p, true, c.emit(map[string]any{"preview": true, "created": false, "files": p.Files, "digest": p.Digest, "token": b.token, "binds": b, "patch": string(p.Bytes), "kept_back": kept, "confirm": confirm}, func(w io.Writer) {
+		return p, true, c.emit(map[string]any{"preview": true, "created": false, "files": p.Files, "digest": p.Digest, "token": b.token, "binds": b, "patch": string(p.Bytes), "kept_back": kept, "runs_with_kept_changes": withKept, "confirm": confirm}, func(w io.Writer) {
 			w.Write(p.Bytes)
 			fmt.Fprintf(w, "\n-- PREVIEW: nothing was created. Only these %d file(s) would be handed over, whole, as shown above:\n", len(p.Files))
 			for _, f := range p.Files {
@@ -290,6 +298,9 @@ func (c *ctx) parcel(s *workspace.Session, now gitx.Snapshot, include []string, 
 			}
 			if len(kept) > 0 {
 				fmt.Fprintf(w, "   Kept with you: %d other uncommitted file(s): %s\n", len(kept), clipList(kept, 8))
+			}
+			if len(withKept) > 0 {
+				fmt.Fprintf(w, "   %s ran with uncommitted content that would not be handed over. The package would not quote their output, but %s could read each run's recorded output (vhwb show %s) as for any run you did not keep private (run --private)\n", clipList(withKept, 8), view.LineSafe(b.To), withKept[0])
 			}
 			fmt.Fprintf(w, "   On commit %s, for %s under objective r%d, to %s (%s)%s.\n", short(b.Head), b.Work, b.Rev, view.LineSafe(b.To), view.LineSafe(b.Purpose), briefNote(b.Brief))
 			if line, ok := shellLine(confirm); ok {
