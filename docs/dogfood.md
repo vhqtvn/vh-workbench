@@ -36,6 +36,18 @@ case's test on the commit plus the test (exit 1), one with the fix as well
 - The receiver's reproduction and the sender's first run had the same commit
   and dirty fingerprint, which says they ran on the same source. The package
   shows both fingerprints, but noticing it is left to the reader.
+- The throwaway home lived under the system's temporary directory, as
+  suggested above, and was cleared with it before the next round: the
+  receiver's reports were gone, and what they said survived only where it
+  had been quoted. A home whose records will be cited later belongs
+  somewhere that is kept.
+- Later the same day, the cases that followed: an earlier version of the
+  file handed over printed its own output into a debug package (output is
+  now quoted only for a run on the source handed over); `git rm --cached`,
+  and the old path of a staged rename made again, gave a patch that did not
+  apply (refused now); 0655 counted as executable, a script without its bit
+  was recorded as "not found" (127), and with `core.filemode=false` a
+  receiver with exactly the source handed over was told a file had changed.
 
 ## 2026-12-18 — the second participant: picking up a changed requirement
 
