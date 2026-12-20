@@ -115,7 +115,11 @@ file Git converts when storing it or when `git apply` writes it (line
 endings, ident, filters, encodings, `core.autocrlf=true`; `text=auto` and
 `core.autocrlf=input` on LF files are fine), any uncommitted
 `.gitattributes` (the receiver applies under the committed rules), an empty
-patch (a nested repository), a submodule's commit. A CRLF file under `eol=crlf` is refused
+patch (a nested repository, or a change only in the index: staged, with
+the working copy back at the commit), a file removed from the index but
+still in the tree (`git rm --cached`, or the old path of a staged rename
+made again: Git lists it as deleted and as untracked, and neither patch
+gives the sender's tree), a submodule's commit. A CRLF file under `eol=crlf` is refused
 too, though applying would give it back. Git configurations beyond these
 are not supported; `vhwb check A` after applying says whether
 the receiver has the source. Naming a symlink hands over the link. The
@@ -129,7 +133,11 @@ were not handed over (unnamed); or on another source. Beside a run of the
 second kind it sets the latest finished run of the same command (words,
 directory and inputs) on the source handed over, only when every such run
 ended otherwise — a fact, not a cause: vhwb does not know what a command
-read. A staged rename's index state is not part of what is handed over.
+read. The index is not part of what is handed over (a staged rename's
+origin mark is ignored), but a path with a staged change is uncommitted, so
+a run with one that is not handed over is said to have changes not handed
+over even if its working copy matches the commit: what a command read, the
+tree or the index, is not known.
 Keeping a change back keeps files, not records: a package quotes the output
 of a failed run only when the run was on the source handed over (another
 version of a handed-over file is not handed over either); any other run's

@@ -67,10 +67,19 @@ func Dirty(root string) (map[string]string, error) {
 				out[toks[i]] = " D" // the old path is gone from the working tree
 			}
 		}
+		if prev, ok := out[p]; ok && (strings.Contains(prev, "D") && code == "??" || prev == "??" && strings.Contains(code, "D")) {
+			code = unindexed
+		}
 		out[p] = code
 	}
 	return out, nil
 }
+
+// unindexed: removed from the index (git rm --cached, or the old path of a
+// staged rename) and present in the working tree. Git lists it twice,
+// deleted and untracked; neither is what the sender's tree holds against
+// the commit.
+const unindexed = "D?"
 
 // Choose resolves what the sender named (paths relative to root, or
 // directories, which stand for every changed file below them) to changed
@@ -141,6 +150,12 @@ func MakeParcel(root string, files []string) (Parcel, error) {
 	}
 	for i, f := range files {
 		code := pf[i].Status
+		if code == unindexed {
+			// A patch from either listing misleads: "new file" does not
+			// apply where the commit has it, and "deleted" is the index,
+			// not the file in the sender's tree.
+			return Parcel{}, fmt.Errorf("%s %w: it is removed from the index but still in your working tree; git add it to hand over the file as it is, or commit its removal", f, ErrCannotCarry)
+		}
 		var d []byte
 		if code == "??" || unborn {
 			d, err = noIndex(root, f)
@@ -153,7 +168,7 @@ func MakeParcel(root string, files []string) (Parcel, error) {
 			return Parcel{}, fmt.Errorf("%s: %w", f, err)
 		}
 		if len(d) == 0 {
-			return Parcel{}, fmt.Errorf("%s %w: a patch of it is empty (a nested repository, or a change git does not show as a diff); commit it or leave it out", f, ErrCannotCarry)
+			return Parcel{}, fmt.Errorf("%s %w: a patch of it is empty (its working copy is the commit's and the change is only in the index, or it is a nested repository); commit it or leave it out", f, ErrCannotCarry)
 		}
 		if isGitlink(root, f) {
 			return Parcel{}, fmt.Errorf("%s %w: it is a submodule's commit, which git apply does not move in a working tree; commit it, or name the commit in the brief", f, ErrCannotCarry)
